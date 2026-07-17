@@ -1,0 +1,385 @@
+/**
+ * store.js — Local persistence layer.
+ *
+ * Single source of truth for all app data, persisted to localStorage under one key.
+ * Every mutation goes through a Store method that ends with save(); nothing else
+ * writes to localStorage. See ARCHITECTURE.md § Data model for the full schema.
+ */
+const Store = {
+  KEY: "mindgym_v1",
+  /** In-memory state object. Populated by load(); never reassigned elsewhere. */
+  state: null,
+
+  /**
+   * Full schema of the persisted state. New fields MUST also be added to
+   * migrate() so existing users' data is upgraded in place.
+   */
+  defaultState() {
+    return {
+      cards: [],        // flashcards: {id, deck, front, back, ef, interval, reps, lapses, due, created}
+      concepts: [],     // Feynman concepts: {id, title, due, interval, history:[{date, text}]}
+      sessions: {},     // per-day session record: {"YYYY-MM-DD": {completed, parts:{review,memory,focus,feynman}, drills:{memory:id, focus:id}}}
+      drills: {},       // per-trainer run history: {trainerId: [{date, ts, score, meta}]}
+      reviewLog: [],    // daily card-review counts: [{date, count}]
+      reviewOutcomes: [],// individual grades for retention stats: [{date, deck, grade}]
+      profile: {        // personalization data
+        onboarded: false,      // has seen the welcome / baseline explanation
+        baseline: null,        // first assessment scores: {trainerId: score}
+        baselineDate: null,
+        assessments: [],       // all assessments incl. baseline: [{date, scores:{trainerId: score}}]
+        settings: { sessionLength: "standard", newPerDay: 20 }
+      },
+      milestones: [],   // earned achievements: [{id, date}]
+      missions: {},     // real-life presence missions: {"YYYY-MM-DD": {idx, done}}
+      lastBackup: null, // date of last export (for backup nudges)
+      seeded: false,
+      nextId: 1
+    };
+  },
+
+  /** Loads state from localStorage, creating or migrating it as needed. */
+  load() {
+    try {
+      const raw = localStorage.getItem(this.KEY);
+      this.state = raw ? JSON.parse(raw) : this.defaultState();
+    } catch (e) {
+      this.state = this.defaultState();
+    }
+    this.migrate();
+    if (!this.state.seeded) this.seed();
+    return this.state;
+  },
+
+  /**
+   * Upgrades a state object saved by an older version of the app by filling in
+   * any missing top-level fields. Never deletes or rewrites existing user data.
+   */
+  migrate() {
+    const def = this.defaultState();
+    for (const key of Object.keys(def)) {
+      if (this.state[key] === undefined) this.state[key] = def[key];
+    }
+    // nested profile fields
+    for (const key of Object.keys(def.profile)) {
+      if (this.state.profile[key] === undefined) this.state.profile[key] = def.profile[key];
+    }
+    if (this.state.profile.settings.sessionLength === undefined) {
+      this.state.profile.settings.sessionLength = "standard";
+    }
+    if (this.state.profile.settings.newPerDay === undefined) {
+      this.state.profile.settings.newPerDay = 20;
+    }
+    // v2.1: card.intro marks when a card first entered rotation (new-card pacing).
+    // Cards that were already reviewed before this field existed count as introduced.
+    for (const c of this.state.cards) {
+      if (c.intro === undefined) c.intro = (c.reps > 0 || c.lapses > 0) ? c.created : null;
+    }
+    this.save();
+  },
+
+  save() {
+    localStorage.setItem(this.KEY, JSON.stringify(this.state));
+  },
+
+  /** Monotonic id generator shared by cards and concepts. */
+  uid() { return this.state.nextId++; },
+
+  /** One-time load of the starter decks from data.js. */
+  seed() {
+    const today = todayStr();
+    for (const [deck, cards] of Object.entries(SEED_DECKS)) {
+      for (const [front, back] of cards) {
+        this.state.cards.push({
+          id: this.uid(), deck, front, back,
+          ef: 2.5, interval: 0, reps: 0, lapses: 0,
+          due: today, created: today
+        });
+      }
+    }
+    this.state.seeded = true;
+    this.save();
+  },
+
+  // ================= flashcards =================
+
+  addCard(deck, front, back) {
+    const c = { id: this.uid(), deck, front, back, ef: 2.5, interval: 0, reps: 0, lapses: 0, due: todayStr(), created: todayStr(), intro: null };
+    this.state.cards.push(c);
+    this.save();
+    return c;
+  },
+
+  updateCard(id, deck, front, back) {
+    const c = this.state.cards.find(x => x.id === id);
+    if (c) { c.deck = deck; c.front = front; c.back = back; this.save(); }
+    return c;
+  },
+
+  deleteCard(id) {
+    this.state.cards = this.state.cards.filter(c => c.id !== id);
+    this.save();
+  },
+
+  /** Marks a card as introduced (first time it's ever graded). Feeds the daily new-card quota. */
+  markIntroduced(card) {
+    if (!card.intro) { card.intro = todayStr(); this.save(); }
+  },
+
+  /** How many brand-new cards entered rotation today. */
+  newIntroducedToday() {
+    const t = todayStr();
+    return this.state.cards.filter(c => c.intro === t).length;
+  },
+
+  /**
+   * Cards due for review, with NEW-CARD PACING: all introduced cards whose due
+   * date has arrived, plus at most `newPerDay` never-seen cards per day.
+   * This prevents the day-one wall of 150+ seeded cards and spreads new
+   * material at a rate long-term memory can actually absorb.
+   */
+  dueCards() {
+    const t = todayStr();
+    const reviews = this.state.cards.filter(c => c.intro && c.due <= t);
+    const allowance = Math.max(0, (this.state.profile.settings.newPerDay || 20) - this.newIntroducedToday());
+    // round-robin across decks so new material is interleaved, not one deck at a time
+    const byDeck = {};
+    for (const c of this.state.cards) {
+      if (c.intro) continue;
+      (byDeck[c.deck] = byDeck[c.deck] || []).push(c);
+    }
+    const queues = Object.values(byDeck);
+    const fresh = [];
+    let qi = 0;
+    while (fresh.length < allowance && queues.some(q => q.length)) {
+      const q = queues[qi % queues.length];
+      if (q.length) fresh.push(q.shift());
+      qi++;
+    }
+    return reviews.concat(fresh);
+  },
+
+  /** Never-introduced cards waiting in the queue (for "N waiting" labels). */
+  backlogCount() {
+    return this.state.cards.filter(c => !c.intro).length;
+  },
+
+  /** Deck summaries: [{name, total, due}] — `due` respects new-card pacing. */
+  decks() {
+    const map = {};
+    for (const c of this.state.cards) {
+      if (!map[c.deck]) map[c.deck] = { name: c.deck, total: 0, due: 0 };
+      map[c.deck].total++;
+    }
+    for (const c of this.dueCards()) {
+      if (map[c.deck]) map[c.deck].due++;
+    }
+    return Object.values(map);
+  },
+
+  /** Increments today's review counter (aggregate, for stats). */
+  logReviews(count) {
+    const today = todayStr();
+    const entry = this.state.reviewLog.find(r => r.date === today);
+    if (entry) entry.count += count; else this.state.reviewLog.push({ date: today, count });
+    this.save();
+  },
+
+  /**
+   * Records a single review grade for retention statistics.
+   * @param {string} deck  deck name
+   * @param {number} grade 0=Again 1=Hard 2=Good 3=Easy
+   */
+  logReviewOutcome(deck, grade) {
+    this.state.reviewOutcomes.push({ date: todayStr(), deck, grade });
+    // keep the log bounded (~1 year of heavy use)
+    if (this.state.reviewOutcomes.length > 20000) this.state.reviewOutcomes.splice(0, 5000);
+    this.save();
+  },
+
+  // ================= Feynman concepts =================
+
+  addConcept(title, text) {
+    const c = { id: this.uid(), title, due: addDays(todayStr(), 2), interval: 2, history: [{ date: todayStr(), text }] };
+    this.state.concepts.push(c);
+    this.save();
+    return c;
+  },
+
+  deleteConcept(id) {
+    this.state.concepts = this.state.concepts.filter(c => c.id !== id);
+    this.save();
+  },
+
+  dueConcepts() {
+    const t = todayStr();
+    return this.state.concepts.filter(c => c.due <= t);
+  },
+
+  // ================= drills =================
+
+  /**
+   * Appends a trainer run. `ts` (epoch ms) enables time-of-day insights.
+   */
+  logDrill(trainerId, score, meta) {
+    if (!this.state.drills[trainerId]) this.state.drills[trainerId] = [];
+    this.state.drills[trainerId].push({ date: todayStr(), ts: Date.now(), score, meta: meta || {} });
+    this.save();
+  },
+
+  bestDrill(trainerId) {
+    const runs = this.state.drills[trainerId] || [];
+    return runs.length ? Math.max(...runs.map(r => r.score)) : null;
+  },
+
+  lastDrill(trainerId) {
+    const runs = this.state.drills[trainerId] || [];
+    return runs.length ? runs[runs.length - 1] : null;
+  },
+
+  /** Average score of the most recent `n` runs, or null if never run. */
+  recentAvg(trainerId, n) {
+    const runs = this.state.drills[trainerId] || [];
+    if (!runs.length) return null;
+    const slice = runs.slice(-n);
+    return slice.reduce((a, r) => a + r.score, 0) / slice.length;
+  },
+
+  // ================= sessions & streak =================
+
+  /** Marks one of the four daily-session parts complete; flips `completed` when all four are. */
+  markSessionPart(part) {
+    const today = todayStr();
+    if (!this.state.sessions[today]) this.state.sessions[today] = { completed: false, parts: {} };
+    this.state.sessions[today].parts[part] = true;
+    const p = this.state.sessions[today].parts;
+    if (p.review && p.memory && p.focus && p.feynman) this.state.sessions[today].completed = true;
+    this.save();
+  },
+
+  /** Records which drills the session composer picked today (used for variety cooldown). */
+  markSessionDrills(picks) {
+    const today = todayStr();
+    if (!this.state.sessions[today]) this.state.sessions[today] = { completed: false, parts: {} };
+    this.state.sessions[today].drills = picks;
+    this.save();
+  },
+
+  sessionToday() {
+    return this.state.sessions[todayStr()] || { completed: false, parts: {} };
+  },
+
+  /** Most recent PREVIOUS session that recorded drill picks (for variety cooldown). */
+  lastSessionDrills() {
+    const dates = Object.keys(this.state.sessions).filter(d => d < todayStr()).sort().reverse();
+    for (const d of dates) {
+      if (this.state.sessions[d].drills) return this.state.sessions[d].drills;
+    }
+    return null;
+  },
+
+  /** Consecutive completed-session days ending today (or yesterday if today isn't done yet). */
+  streak() {
+    let n = 0;
+    let d = todayStr();
+    if (!(this.state.sessions[d] && this.state.sessions[d].completed)) d = addDays(d, -1);
+    while (this.state.sessions[d] && this.state.sessions[d].completed) {
+      n++;
+      d = addDays(d, -1);
+    }
+    return n;
+  },
+
+  // ================= assessments & milestones =================
+
+  /**
+   * Stores a full assessment. The first one ever becomes the permanent baseline.
+   * @param {Object} scores {trainerId: score}
+   */
+  saveAssessment(scores) {
+    const entry = { date: todayStr(), scores };
+    this.state.profile.assessments.push(entry);
+    if (!this.state.profile.baseline) {
+      this.state.profile.baseline = scores;
+      this.state.profile.baselineDate = todayStr();
+    }
+    this.save();
+    return entry;
+  },
+
+  lastAssessment() {
+    const a = this.state.profile.assessments;
+    return a.length ? a[a.length - 1] : null;
+  },
+
+  /** True if a (re-)assessment is due: never done, or 30+ days old. */
+  assessmentDue() {
+    const last = this.lastAssessment();
+    if (!last) return true;
+    return addDays(last.date, 30) <= todayStr();
+  },
+
+  // ================= presence missions =================
+
+  /** Today's real-life mission: {text, done}. Rotates through MISSIONS daily. */
+  missionToday() {
+    const t = todayStr();
+    if (!this.state.missions[t]) {
+      const idx = Math.floor(new Date(t + "T00:00").getTime() / 86400000) % MISSIONS.length;
+      this.state.missions[t] = { idx, done: false };
+      this.save();
+    }
+    const m = this.state.missions[t];
+    return { text: MISSIONS[m.idx % MISSIONS.length], done: m.done };
+  },
+
+  completeMission() {
+    this.missionToday(); // ensure today's entry exists
+    this.state.missions[todayStr()].done = true;
+    this.save();
+  },
+
+  missionsCompleted() {
+    return Object.values(this.state.missions).filter(m => m.done).length;
+  },
+
+  hasMilestone(id) { return this.state.milestones.some(m => m.id === id); },
+
+  earnMilestone(id) {
+    if (this.hasMilestone(id)) return false;
+    this.state.milestones.push({ id, date: todayStr() });
+    this.save();
+    return true;
+  },
+
+  // ================= backup =================
+
+  export() {
+    this.state.lastBackup = todayStr();
+    this.save();
+    return JSON.stringify(this.state, null, 2);
+  },
+
+  /** Replaces all state with a backup file's contents. Throws on invalid input. */
+  import(json) {
+    const parsed = JSON.parse(json);
+    if (!parsed.cards || !Array.isArray(parsed.cards)) throw new Error("Not a Mind Gym backup file");
+    this.state = parsed;
+    this.migrate(); // backups from older versions get upgraded too
+    this.save();
+  }
+};
+
+// ---- date helpers (local-time safe; used across all modules) ----
+
+/** Today as "YYYY-MM-DD" in LOCAL time (never UTC — avoids off-by-one around midnight). */
+function todayStr() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+/** Adds n days (may be negative) to a "YYYY-MM-DD" string. */
+function addDays(dateStr, n) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + n);
+  return dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
+}

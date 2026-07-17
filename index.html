@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mind Gym — Daily Memory & Focus Training</title>
+<meta name="theme-color" content="#0d1117">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="logo">
+      <div class="logo-mark">MG</div>
+      <div>
+        <div class="logo-title">Mind Gym</div>
+        <div class="logo-sub">train daily, remember forever</div>
+      </div>
+    </div>
+    <nav>
+      <button class="nav-btn active" data-view="dashboard">Today</button>
+      <button class="nav-btn" data-view="session">Session</button>
+      <button class="nav-btn" data-view="train">Trainers</button>
+      <button class="nav-btn" data-view="learn">Knowledge</button>
+      <button class="nav-btn" data-view="stats">Progress</button>
+    </nav>
+    <div class="sidebar-footer">
+      <div id="streak-widget">
+        <span id="streak-flame">●</span>
+        <span id="streak-count">0</span> day streak
+      </div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <!-- DASHBOARD -->
+    <section id="view-dashboard" class="view active"></section>
+    <!-- DAILY SESSION -->
+    <section id="view-session" class="view"></section>
+    <!-- TRAINERS -->
+    <section id="view-train" class="view"></section>
+    <!-- KNOWLEDGE -->
+    <section id="view-learn" class="view"></section>
+    <!-- STATS -->
+    <section id="view-stats" class="view"></section>
+  </main>
+</div>
+
+<div id="modal-root"></div>
+
+<script src="js/data.js"></script>
+<script src="js/store.js"></script>
+<script src="js/srs.js"></script>
+<script src="js/trainers.js"></script>
+<script src="js/coach.js"></script>
+<script src="js/knowledge.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

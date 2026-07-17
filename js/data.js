@@ -1,0 +1,238 @@
+/**
+ * data.js — Static seed content. No logic lives here.
+ *
+ * SEED_DECKS are imported into the Store exactly once (Store.seed, guarded by
+ * state.seeded); after that the user's copies live in localStorage and editing
+ * this file does NOT affect existing installs. The pools below feed the
+ * procedurally generated drills. See DEVELOPMENT.md § Adding content.
+ */
+
+const SEED_DECKS = {
+  "AWS SAA": [
+    ["What are the three main cloud service models and what does AWS EC2 fall under?", "IaaS (Infrastructure), PaaS (Platform), SaaS (Software). EC2 is IaaS — you manage OS and up, AWS manages the hardware."],
+    ["What is an AWS Region vs an Availability Zone?", "A Region is a geographic area (e.g. eu-central-1). Each Region has multiple isolated Availability Zones (AZs) — physically separate data centers with independent power/network, connected by low-latency links."],
+    ["Minimum number of AZs you should use for high availability?", "Two. Deploy across at least 2 AZs (e.g. instances behind a load balancer, Multi-AZ RDS)."],
+    ["What is S3 and what is its durability?", "Simple Storage Service — object storage. Designed for 99.999999999% (11 nines) durability. Objects live in buckets; bucket names are globally unique."],
+    ["S3 storage classes from hottest to coldest?", "Standard → Intelligent-Tiering → Standard-IA → One Zone-IA → Glacier Instant Retrieval → Glacier Flexible Retrieval → Glacier Deep Archive."],
+    ["When should you choose S3 One Zone-IA?", "Infrequently accessed data that can be recreated if lost — it stores data in a single AZ so it's cheaper but less resilient."],
+    ["What is an S3 Lifecycle policy?", "Rules that automatically transition objects between storage classes or expire (delete) them after a set time — key tool for cost optimization."],
+    ["How do you enforce encryption and block public access on S3?", "Bucket policies + 'Block Public Access' settings (account or bucket level); default encryption with SSE-S3 or SSE-KMS."],
+    ["What is EC2 and what are the main purchasing options?", "Elastic Compute Cloud — virtual servers. Options: On-Demand, Reserved Instances / Savings Plans (1-3 yr commitment, big discount), Spot (up to 90% off, can be interrupted), Dedicated Hosts."],
+    ["When are Spot Instances appropriate?", "Fault-tolerant, flexible, stateless workloads: batch jobs, data analysis, CI, image processing. Never for workloads that can't handle a 2-minute interruption notice."],
+    ["Difference between a Security Group and a Network ACL?", "Security Group: instance-level, stateful (return traffic auto-allowed), allow rules only. NACL: subnet-level, stateless (must allow both directions), allow AND deny rules, rules evaluated in number order."],
+    ["What is an Elastic IP?", "A static public IPv4 address you own and can remap between instances. You're charged when it's allocated but NOT attached to a running instance."],
+    ["EBS vs Instance Store?", "EBS: network-attached, persistent, snapshot-able, can detach/reattach. Instance Store: physically attached, fastest, but data is lost when instance stops or terminates."],
+    ["Which EBS volume types exist and when do you use io2?", "gp3/gp2 (general SSD), io1/io2 (provisioned IOPS SSD — high-performance databases needing >16k IOPS or durability), st1 (throughput HDD — big data/logs), sc1 (cold HDD)."],
+    ["What is EFS and how does it differ from EBS?", "Elastic File System — managed NFS shared file storage, mountable by many EC2 instances across AZs simultaneously, scales automatically. EBS attaches to one instance (in one AZ) at a time (except multi-attach io1/io2)."],
+    ["What are the three types of Elastic Load Balancer and their layers?", "ALB — layer 7 (HTTP/HTTPS, path/host routing). NLB — layer 4 (TCP/UDP, ultra-low latency, static IP). GWLB — layer 3, for deploying third-party network appliances."],
+    ["What is an Auto Scaling Group (ASG)?", "Maintains a desired number of EC2 instances across AZs, replaces unhealthy ones, and scales out/in on policies (target tracking, step, scheduled)."],
+    ["What is a target tracking scaling policy?", "You pick a metric and target value (e.g. 'keep average CPU at 50%') and ASG automatically adds/removes instances to hold it there. Simplest and usually recommended."],
+    ["RDS Multi-AZ vs Read Replicas?", "Multi-AZ: synchronous standby copy in another AZ for FAILOVER (high availability, not extra read capacity). Read Replicas: asynchronous copies for READ SCALING (up to 15 for Aurora); can be cross-region; can be promoted."],
+    ["What is Amazon Aurora?", "AWS's cloud-native relational DB, MySQL/PostgreSQL compatible, up to 5x/3x faster, storage auto-scales to 128TB, 6 copies across 3 AZs, up to 15 low-latency replicas."],
+    ["When do you choose DynamoDB over RDS?", "Key-value/document access patterns at any scale, single-digit-millisecond latency, serverless, no complex joins/relations. RDS for relational data, complex queries, transactions across entities."],
+    ["What is DynamoDB DAX?", "DynamoDB Accelerator — in-memory cache in front of DynamoDB delivering microsecond reads, API-compatible so no code rewrite. Solves 'hot key' read bottlenecks."],
+    ["What is ElastiCache and Redis vs Memcached?", "Managed in-memory cache. Redis: replication, persistence, pub/sub, sorted sets, Multi-AZ. Memcached: simple, multi-threaded, no persistence/replication."],
+    ["What is Route 53 and name 4 routing policies?", "Managed DNS. Policies: Simple, Weighted, Latency-based, Failover, Geolocation, Geoproximity, Multi-value answer."],
+    ["What is CloudFront?", "Global CDN — caches content at 400+ edge locations, works with S3/ALB/any origin, supports signed URLs/cookies for private content, and OAC to lock an S3 origin to CloudFront only."],
+    ["What is a VPC, subnet, and what makes a subnet 'public'?", "VPC = your isolated virtual network. Subnets partition it per-AZ. A subnet is public when its route table has a route to an Internet Gateway (0.0.0.0/0 → IGW)."],
+    ["NAT Gateway — what is it for?", "Lets instances in PRIVATE subnets reach the internet (updates, APIs) while blocking inbound connections. Managed, AZ-specific — deploy one per AZ for HA."],
+    ["VPC Peering vs Transit Gateway?", "Peering: 1-to-1 VPC connection, no transitive routing (n VPCs need n(n-1)/2 peerings). Transit Gateway: hub-and-spoke router connecting thousands of VPCs and on-prem — use when connecting many networks."],
+    ["What are VPC Endpoints and their two types?", "Private access to AWS services without internet. Gateway endpoints (S3, DynamoDB — free, route-table based) and Interface endpoints (ENI + PrivateLink, most other services, hourly cost)."],
+    ["Site-to-Site VPN vs Direct Connect?", "VPN: encrypted tunnel over internet, quick to set up, variable latency. Direct Connect: dedicated private fiber link, consistent performance, 1-100 Gbps, takes weeks-months to provision."],
+    ["What is IAM and what's the difference between a user, group, role, and policy?", "Identity & Access Management. User = person/app with credentials. Group = collection of users. Role = identity assumed temporarily (by services, users, federated identities) — no long-term keys. Policy = JSON document granting permissions."],
+    ["What's the golden rule for EC2 applications needing AWS access?", "Never store access keys on the instance — attach an IAM Role via an instance profile. Credentials are delivered and rotated automatically."],
+    ["Explicit deny vs allow in IAM policy evaluation?", "Everything is implicitly denied by default; an explicit Allow grants access; an explicit Deny ALWAYS wins over any Allow."],
+    ["What is AWS KMS?", "Key Management Service — create/manage encryption keys, integrates with most services (S3, EBS, RDS...). Envelope encryption; keys never leave KMS unencrypted; CloudTrail logs every use."],
+    ["Secrets Manager vs SSM Parameter Store?", "Secrets Manager: paid, automatic secret ROTATION (built-in for RDS), cross-account. Parameter Store: free tier, config + secrets storage, no native rotation."],
+    ["What is AWS Lambda and its key limits?", "Serverless functions — run code without servers, pay per ms. Max 15 min execution, 10GB memory, 250MB deploy package (unzipped)/10GB container image. Scales automatically per request."],
+    ["What is API Gateway used for?", "Fully managed front door for APIs: REST/HTTP/WebSocket, integrates with Lambda, throttling, caching, auth (Cognito, IAM, custom authorizers), usage plans and API keys."],
+    ["SQS vs SNS vs EventBridge?", "SQS: queue, one consumer pool pulls messages (decoupling, buffering). SNS: pub/sub push to many subscribers (fan-out). EventBridge: event bus with rich filtering/routing, third-party and AWS service events, scheduling."],
+    ["SQS Standard vs FIFO queue?", "Standard: unlimited throughput, at-least-once delivery, best-effort ordering. FIFO: exactly-once processing, strict order, up to 300 msg/s (3000 with batching)."],
+    ["What is a Dead Letter Queue (DLQ)?", "A queue that receives messages that failed processing after maxReceiveCount attempts — isolates poison messages for debugging without blocking the main queue."],
+    ["What is Kinesis Data Streams vs Data Firehose?", "Streams: real-time streaming with shards, custom consumers, replay within retention (up to 365 days). Firehose: fully managed delivery INTO S3/Redshift/OpenSearch/Splunk, near-real-time, no code, no replay."],
+    ["What is CloudWatch vs CloudTrail vs Config?", "CloudWatch: metrics, logs, alarms, dashboards (performance monitoring). CloudTrail: WHO did WHAT — API call audit log. Config: WHAT the resource configuration is/was — compliance and change history."],
+    ["What is AWS Organizations and an SCP?", "Organizations: manage multiple accounts centrally with consolidated billing. SCP (Service Control Policy): guardrail limiting the MAXIMUM permissions in member accounts — even root can't exceed it. SCPs don't grant permissions."],
+    ["What are the pillars of the Well-Architected Framework?", "Operational Excellence, Security, Reliability, Performance Efficiency, Cost Optimization, Sustainability. (Mnemonic: 'OSRPCS — Only Secure Reliable Platforms Cut Spending')."],
+    ["What is AWS Snowball used for?", "Physical device for petabyte-scale data transfer when network migration would take too long (rule of thumb: >1 week over your link → Snow family). Snowball Edge adds compute."],
+    ["What is Amazon FSx and its main flavors?", "Managed third-party file systems: FSx for Windows File Server (SMB, Active Directory), FSx for Lustre (HPC, S3-linked, high throughput), FSx for NetApp ONTAP and OpenZFS."],
+    ["How do you make a static website on S3 globally fast and HTTPS-secured?", "S3 bucket (static hosting) + CloudFront distribution in front (edge caching + HTTPS with ACM certificate) + Route 53 alias record to CloudFront."],
+    ["Classic serverless 3-tier architecture on AWS?", "CloudFront + S3 (static frontend) → API Gateway → Lambda (logic) → DynamoDB (data), with Cognito for auth. Scales to zero, pay per use."],
+    ["What is AWS Storage Gateway?", "Hybrid storage bridge between on-prem and AWS: File Gateway (NFS/SMB → S3), Volume Gateway (iSCSI blocks, cached or stored), Tape Gateway (virtual tape library → S3/Glacier)."],
+    ["An application needs to process images uploaded to S3 automatically. Cheapest event-driven design?", "S3 Event Notification triggers a Lambda function directly (or via SQS for buffering/retries). No servers, pay only per upload."]
+  ],
+
+  "World Geography": [
+    ["Capital of Australia (not Sydney!)", "Canberra — purpose-built as a compromise between Sydney and Melbourne."],
+    ["Capital of Canada (not Toronto!)", "Ottawa, in Ontario on the Quebec border."],
+    ["Capital of Turkey (not Istanbul!)", "Ankara — chosen by Atatürk in 1923."],
+    ["Capital of Brazil (not Rio!)", "Brasília — a planned city built in the 1950s, shaped like an airplane from above."],
+    ["Capital of Switzerland", "Bern (not Zurich or Geneva)."],
+    ["Capital of Morocco (not Casablanca!)", "Rabat."],
+    ["Capital of South Africa", "Three capitals: Pretoria (executive), Cape Town (legislative), Bloemfontein (judicial)."],
+    ["Capital of Japan, and what was it called before?", "Tokyo — formerly Edo, renamed in 1868 when the emperor moved from Kyoto."],
+    ["Capital of Kenya", "Nairobi."],
+    ["Capital of Argentina", "Buenos Aires — 'fair winds' in Spanish."],
+    ["Longest river in the world (the classic answer)", "The Nile, ~6,650 km, flowing through 11 countries into the Mediterranean. (The Amazon is a close rival by some measurements.)"],
+    ["Largest desert in the world (trick question)", "Antarctica — a polar desert. Largest HOT desert is the Sahara (~9.2 million km²)."],
+    ["Highest mountain above sea level and its range", "Mount Everest, 8,849 m, in the Himalayas on the Nepal–China border."],
+    ["Deepest point in the ocean", "Challenger Deep in the Mariana Trench, Pacific Ocean, ~10,935 m down."],
+    ["Largest country by area, and second largest?", "Russia (~17.1M km²), then Canada (~10M km²)."],
+    ["Smallest country in the world", "Vatican City — about 0.44 km², inside Rome."],
+    ["Most populous country as of the mid-2020s", "India — overtook China around 2023, both ~1.4 billion."],
+    ["Which two continents does Istanbul span?", "Europe and Asia, split by the Bosphorus strait."],
+    ["What separates Spain from Morocco?", "The Strait of Gibraltar — only ~13 km wide at its narrowest."],
+    ["Which country has the most time zones?", "France (12–13, thanks to overseas territories). Russia has 11 contiguous ones."],
+    ["The Amazon rainforest spans mostly which country?", "Brazil (~60%), plus Peru, Colombia and six others."],
+    ["What is the Ring of Fire?", "A horseshoe of volcanoes and earthquake zones around the Pacific Ocean rim — ~75% of Earth's volcanoes."],
+    ["Which African country was never colonized?", "Ethiopia (it defeated Italy at Adwa in 1896; Liberia is the other commonly cited case)."],
+    ["What are the five Great Lakes?", "Superior, Michigan, Huron, Erie, Ontario (HOMES). Superior is the largest freshwater lake by surface area."],
+    ["Which country is both the flattest and driest inhabited continent?", "Australia — continent and country at once."],
+    ["What connects the Mediterranean and the Red Sea?", "The Suez Canal in Egypt — opened 1869, no locks needed."],
+    ["What connects the Atlantic and Pacific through Central America?", "The Panama Canal — opened 1914, uses locks to lift ships 26 m."],
+    ["Largest island in the world (Australia doesn't count)", "Greenland (~2.16M km²) — an autonomous territory of Denmark."],
+    ["Which sea is so salty you float in it, and why is it shrinking?", "The Dead Sea (Jordan/Israel border, lowest land point on Earth ~-430 m). Shrinking because the Jordan River's water is diverted."],
+    ["Which two countries share the longest international border?", "USA and Canada — ~8,890 km."],
+    ["Scandinavia consists of which countries?", "Norway, Sweden, Denmark. (Adding Finland and Iceland makes it 'the Nordics'.)"],
+    ["What is the driest place on Earth (non-polar)?", "The Atacama Desert in Chile — some weather stations have never recorded rain."],
+    ["Mount Kilimanjaro is in which country?", "Tanzania — Africa's highest peak (5,895 m), a free-standing volcano."],
+    ["The Danube flows through how many capital cities, and name two?", "Four — Vienna, Bratislava, Budapest, Belgrade. More capitals than any other river."],
+    ["Which country is called the 'Land of Fire and Ice'?", "Iceland — volcanoes and glaciers side by side."],
+    ["Where are the Galápagos Islands and why are they famous?", "Pacific Ocean, belonging to Ecuador — unique wildlife that inspired Darwin's theory of evolution."],
+    ["What is the only city located on two continents' tectonic plates you can dive between?", "Þingvellir, Iceland — you can snorkel the Silfra fissure between the North American and Eurasian plates."],
+    ["Which strait separates Asia from North America?", "The Bering Strait — Russia and Alaska are only ~85 km apart (and 4 km between the Diomede Islands)."],
+    ["The Sahel is what?", "The semi-arid transition band between the Sahara and the savannas, stretching across Africa from Senegal to Sudan."],
+    ["Which country has the most natural lakes?", "Canada — more than the rest of the world combined (~62% of all lakes)."]
+  ],
+
+  "Famous Places & Food": [
+    ["Where is the Eiffel Tower and when was it built?", "Paris, France — built 1889 for the World's Fair by Gustave Eiffel's company. Was meant to be temporary."],
+    ["What is Machu Picchu and where?", "A 15th-century Inca citadel high in the Andes of Peru (~2,430 m), 'rediscovered' in 1911."],
+    ["What is Petra and where?", "An ancient Nabataean city carved into rose-red sandstone cliffs in southern Jordan — the 'Treasury' facade is iconic."],
+    ["Where is the Taj Mahal and why was it built?", "Agra, India — a white marble mausoleum built by emperor Shah Jahan for his wife Mumtaz Mahal (completed ~1653)."],
+    ["What is the Colosseum?", "Rome's giant amphitheater (opened 80 AD), seating ~50,000 for gladiator games. Largest amphitheater ever built."],
+    ["Where is the Sagrada Família and what's unusual about it?", "Barcelona, Spain — Gaudí's basilica, under construction since 1882 and still unfinished."],
+    ["What is the Great Wall of China's rough length?", "All branches total ~21,000 km; the well-known Ming dynasty walls are ~8,850 km."],
+    ["Where is Christ the Redeemer?", "Atop Corcovado mountain overlooking Rio de Janeiro, Brazil — 30 m tall, completed 1931."],
+    ["What is the Louvre and its most famous resident?", "The world's most-visited museum, in Paris — home of the Mona Lisa (and a glass pyramid entrance by I. M. Pei)."],
+    ["Where is Angkor Wat and what was it?", "Cambodia — the largest religious monument on Earth, built as a Hindu temple in the 12th century, later Buddhist."],
+    ["What is Santorini famous for?", "A Greek island — white-and-blue cliffside villages (Oia) on the rim of a volcanic caldera; famous sunsets."],
+    ["Where is Times Square and what happens there every Dec 31?", "Manhattan, New York City — the New Year's Eve ball drop, watched by ~1 billion people."],
+    ["What is the Burj Khalifa?", "The world's tallest building — 828 m, Dubai, UAE, opened 2010."],
+    ["Where is the Blue Lagoon?", "Iceland — a geothermal spa with milky-blue silica-rich water, near Reykjavík."],
+    ["What is Table Mountain?", "The flat-topped mountain looming over Cape Town, South Africa — reachable by rotating cable car."],
+    ["Where is the Hagia Sophia and what has it been?", "Istanbul, Turkey — built 537 AD as a cathedral, then a mosque, a museum (1935), and a mosque again (2020)."],
+    ["What is Fushimi Inari famous for?", "Kyoto, Japan — a Shinto shrine with ~10,000 vermilion torii gates winding up a mountain."],
+    ["What is the world's most-visited paid monument?", "The Eiffel Tower — around 6–7 million visitors a year."],
+    ["Where would you eat at Noma, and why is it famous?", "Copenhagen, Denmark — repeatedly named world's best restaurant; invented 'New Nordic' cuisine (foraging, fermentation)."],
+    ["What is Sukiyabashi Jiro?", "A tiny 10-seat sushi restaurant in a Tokyo subway station — subject of 'Jiro Dreams of Sushi'; once 3 Michelin stars."],
+    ["What is El Celler de Can Roca?", "Girona, Spain — run by the three Roca brothers (chef, sommelier, pastry); twice named world's best restaurant."],
+    ["Where is Central, and what cuisine does it celebrate?", "Lima, Peru — chef Virgilio Martínez's restaurant, ranked world's best 2023; menu organized by Peruvian ALTITUDES/ecosystems."],
+    ["What is Katz's Delicatessen?", "New York's legendary Jewish deli (since 1888) — famous pastrami on rye and the 'When Harry Met Sally' scene."],
+    ["What food is Naples the birthplace of?", "Pizza — specifically pizza Margherita (1889, colors of the Italian flag). L'Antica Pizzeria da Michele is the classic stop."],
+    ["What is a hawker centre and which two got Michelin stars first?", "Singapore's open-air food courts. In 2016 two stalls (Hong Kong Soya Sauce Chicken Rice & Noodle, and Hill Street Tai Hwa Pork Noodle) became the first street food with Michelin stars."],
+    ["What is the world's oldest restaurant still operating?", "Sobrino de Botín, Madrid (1725) — Guinness-certified; famous for roast suckling pig; Hemingway wrote about it."],
+    ["Where is the original Starbucks?", "Pike Place Market, Seattle (1971) — the market itself is a food landmark."],
+    ["What is La Boqueria?", "Barcelona's famous public food market on La Rambla — operating since the 13th century in some form."],
+    ["What is Tsukiji/Toyosu famous for?", "Tokyo's fish market — the world's biggest, famous for pre-dawn tuna auctions (moved from Tsukiji to Toyosu in 2018)."],
+    ["Which city is considered the street food capital of Thailand?", "Bangkok — Jay Fai's crab omelet earned a Michelin star for a street stall."],
+    ["What is poutine and where is it from?", "Fries + cheese curds + gravy — Quebec, Canada's national comfort food."],
+    ["What dish is Osaka's specialty?", "Takoyaki (octopus balls) and okonomiyaki — Osaka is nicknamed 'the nation's kitchen' (tenka no daidokoro)."],
+    ["Where is the French Laundry?", "Yountville, Napa Valley, California — Thomas Keller's 3-Michelin-star icon of American fine dining."],
+    ["What is borscht and which countries claim it?", "Beet soup — UNESCO listed Ukrainian borscht as endangered heritage in 2022; also eaten across Eastern Europe."],
+    ["What is the most expensive spice and where is the best grown?", "Saffron — the best traditionally from Iran (~90% of world supply) and La Mancha, Spain."],
+    ["Which country invented ceviche?", "Peru — raw fish 'cooked' in citrus; it has a national holiday (June 28)."]
+  ],
+
+  "Egypt": [
+    ["What are the three pyramids of Giza and who built the largest?", "Khufu (the Great Pyramid), Khafre, and Menkaure. Khufu's, ~2560 BC, was the tallest man-made structure for 3,800 years (146.6 m originally)."],
+    ["What is the Great Sphinx and its likely face?", "A limestone statue with a lion's body and human head at Giza — most Egyptologists believe the face is pharaoh Khafre's."],
+    ["What is the Egyptian Museum vs the GEM?", "The old Egyptian Museum in Tahrir Square (1902) and the new Grand Egyptian Museum (GEM) at Giza — the largest archaeological museum in the world, housing the full Tutankhamun collection."],
+    ["Where is the Valley of the Kings?", "West bank of the Nile at Luxor — rock-cut tombs of New Kingdom pharaohs, including Tutankhamun's (found intact by Howard Carter, 1922)."],
+    ["What is Karnak?", "A vast temple complex in Luxor dedicated mainly to Amun-Ra — built over 2,000 years; the Hypostyle Hall has 134 giant columns."],
+    ["What is Abu Simbel and why was it moved?", "Two rock temples of Ramses II in southern Egypt. In the 1960s UNESCO cut and relocated them 65 m higher to save them from Lake Nasser rising behind the Aswan High Dam."],
+    ["Twice a year the sun does something special at Abu Simbel — what?", "On ~Feb 22 and Oct 22 sunlight penetrates 60 m to illuminate the inner statues — aligned with Ramses II's coronation and birthday."],
+    ["What is Khan el-Khalili?", "Cairo's famous bazaar in Islamic Cairo, founded in the 1380s — souvenirs, spices, and the historic El Fishawy café."],
+    ["What is El Fishawy?", "Cairo's oldest café (open since 1773, claims to have never closed) in Khan el-Khalili — Naguib Mahfouz's favorite haunt."],
+    ["Who is Naguib Mahfouz?", "Egyptian novelist, the first Arabic-language writer to win the Nobel Prize in Literature (1988) — famous for the Cairo Trilogy."],
+    ["What is Al-Azhar?", "A mosque and university in Cairo founded 970 AD by the Fatimids — one of the oldest continuously operating universities in the world and Sunni Islam's most prestigious seat of learning."],
+    ["What is the Citadel of Saladin?", "A medieval fortress on a hill over Cairo, built by Salah ad-Din from 1176 — home of the alabaster Muhammad Ali Mosque with its Ottoman silhouette."],
+    ["What is Old (Coptic) Cairo known for?", "The Hanging Church, Ben Ezra Synagogue, and the Church of St. Sergius — where the Holy Family is believed to have sheltered."],
+    ["What is Alexandria's ancient claim to fame?", "Founded by Alexander the Great (331 BC); home of the ancient Library and the Pharos Lighthouse — one of the Seven Wonders."],
+    ["What stands where the Pharos Lighthouse stood?", "The Citadel of Qaitbay (1477) — built partly from the lighthouse's fallen stones."],
+    ["What is the Bibliotheca Alexandrina?", "The modern revival of the ancient Library of Alexandria, opened 2002 — a striking disc-shaped building on the Corniche."],
+    ["Famous seafood tradition of Alexandria?", "Fresh catch sold by weight then grilled/fried at restaurants around Bahari district (e.g. the famous Balbaa and Kadoura); eaten with tahina and baladi bread."],
+    ["What is koshary?", "Egypt's national street dish — rice, lentils, pasta, chickpeas, fried onions, spicy tomato sauce. Abou Tarek in Cairo is the most famous spot."],
+    ["What are ful and ta'ameya?", "Ful medames — slow-cooked fava beans, Egypt's staple breakfast. Ta'ameya — Egyptian falafel, made from fava beans (not chickpeas) and herbs, greener inside."],
+    ["What is molokhia?", "A garlicky green soup made from jute mallow leaves, served with rice, chicken, or rabbit — beloved and uniquely Egyptian in preparation."],
+    ["What is feteer meshaltet?", "Flaky layered Egyptian pastry ('Egyptian pizza'), served plain with honey/cheese or stuffed — a countryside hospitality classic."],
+    ["What is Om Ali?", "Egypt's national dessert — bread-pudding-like pastry baked with milk, nuts, raisins and cream. Named after the wife of sultan Ezz El-Din Aybak (a dark revenge story!)."],
+    ["What is Siwa?", "A remote oasis near the Libyan border — salt lakes, date palms, the Oracle of Amun that Alexander the Great visited, and the Shali fortress of mud-brick."],
+    ["What is the White Desert?", "A national park near Farafra with surreal white chalk rock formations (mushroom shapes) — Egypt's most otherworldly camping spot."],
+    ["Why is Aswan special?", "Nubian culture and colorful villages, Philae Temple, Elephantine Island, feluccas on the calmest Nile stretch, and the High Dam (1970) that created Lake Nasser."],
+    ["What is Philae Temple?", "Temple of Isis near Aswan — also rescued by UNESCO and rebuilt on Agilkia Island after the dam flooded its original island."],
+    ["What are Dahab and Sharm El-Sheikh known for?", "Red Sea diving in Sinai — Sharm is the resort hub near Ras Mohammed park; Dahab is the laid-back town home of the Blue Hole, one of the world's most famous (and dangerous) dive sites."],
+    ["What is the Blue Hole in Dahab?", "A ~100 m deep sinkhole in the reef just off shore — world-famous freediving and scuba site with an arch at ~55 m."],
+    ["What is Hurghada vs El Gouna?", "Neighboring Red Sea coast destinations — Hurghada the big diving/resort city; El Gouna a planned lagoon town built by Orascom, known for kitesurfing and nightlife."],
+    ["What is Saint Catherine's Monastery?", "At the foot of Mount Sinai — one of the oldest working Christian monasteries (6th century), home of the 'burning bush' and priceless manuscripts. Hikers climb Mount Sinai for sunrise."],
+    ["What was ancient Memphis and where is Saqqara?", "Memphis: Egypt's Old Kingdom capital near modern Giza. Saqqara: its necropolis, home of Djoser's Step Pyramid (~2670 BC) — the world's oldest large stone building."],
+    ["What is the Montaza Palace?", "A royal palace and gardens on Alexandria's eastern shore, built by the Muhammad Ali dynasty — now a public park by the sea."]
+  ]
+};
+
+// ===== Pools for generated drills =====
+const WORD_POOL = [
+  "anchor","blanket","candle","dolphin","engine","falcon","garden","hammer","island","jacket",
+  "kettle","ladder","magnet","needle","ocean","pepper","quartz","ribbon","saddle","temple",
+  "umbrella","violin","walnut","yogurt","zebra","bridge","canyon","desert","ember","forest",
+  "glacier","harbor","ivory","jungle","kernel","lantern","meadow","nectar","orchard","pillow",
+  "river","shadow","thunder","valley","whistle","basket","copper","dagger","eagle","feather",
+  "goblet","helmet","insect","jewel","knight","lemon","mirror","napkin","onion","palace",
+  "quiver","rocket","spider","tunnel","vessel","wagon","cactus","dragon","envelope","fountain"
+];
+
+const PEOPLE_NAMES = ["Omar","Sara","Youssef","Nadia","Karim","Layla","Hassan","Dina","Tarek","Mona","Ali","Farida","Sherif","Salma","Mostafa","Heba","Ziad","Nour","Amr","Yasmin","Adam","Jana","Khaled","Rana"];
+const PEOPLE_JOBS = ["architect","barista","pilot","surgeon","teacher","photographer","chef","engineer","lawyer","dentist","musician","translator","firefighter","pharmacist","journalist","carpenter"];
+const PEOPLE_CITIES = ["Cairo","Alexandria","Aswan","Luxor","Dubai","Istanbul","Paris","Tokyo","Rome","Madrid","Berlin","Vienna","Athens","Amman","Doha","Casablanca"];
+const PEOPLE_HOBBIES = ["chess","diving","painting","cycling","calligraphy","astronomy","tennis","cooking","hiking","poetry","gardening","sailing","archery","photography","piano","running"];
+const PEOPLE_AVATARS = ["🧑","👩","🧔","👱","👨‍🦱","👩‍🦰","🧑‍🦳","👴","👵","🧕","👲","🧑‍🦱"];
+
+const FLASH_EMOJI = ["🍎","🚗","🐘","🌙","⚽","🎸","🦋","🔑","🌵","✈️","🐟","🎩","🍩","🐝","⛵","🌋","🦉","🎈","🧊","🍇","🐢","🚀","🌻","🐺","🍕","⚓","🦁","🎲","🌈","🔔"];
+
+// Real-life presence missions — one per day, rotating. These deploy the app's
+// training into the world, where the actual transfer happens.
+const MISSIONS = [
+  "In your next conversation, note the person's eye color and one detail of their clothing. Recall both tonight.",
+  "When you enter the next room, pause for 3 seconds and deliberately register five details you'd normally miss.",
+  "Recall everything you ate yesterday, in order, before checking anything.",
+  "Learn one new person's name today and use it out loud at least twice.",
+  "At the end of the day, name three distinct sounds you heard today and where you were for each.",
+  "Recall your route today — every turn, from door to destination — like replaying a film.",
+  "Memorize one phone number or license plate you encounter today. Test yourself tonight.",
+  "Describe from memory what one colleague or family member wore today.",
+  "Recall the last three people you spoke to and one specific thing each one said.",
+  "Eat one meal today with zero screens. Afterwards, describe the flavors and textures in detail.",
+  "Pick a shop window or shelf, look for 10 seconds, walk away, and list what was on it.",
+  "Tonight, write three specific moments from today you'd normally forget by next week.",
+  "Notice the color of every door you walk through today. Count them tonight.",
+  "In one conversation today, listen without planning your reply. Summarize their point back to them.",
+  "Look at the sky three times today and note how it changed between looks.",
+  "Recall five objects on your desk right now — then look and check what you missed.",
+  "When someone tells you a number, date, or time today, repeat it once out loud and recall it an hour later.",
+  "Walk one familiar route today as if seeing it for the first time. Find three things you never noticed.",
+  "Before sleep, replay your day backwards — evening to morning — in as much detail as you can.",
+  "Count how many people you made eye contact with today. Tonight, recall one face in detail.",
+  "Pick a conversation today and afterwards write down the other person's exact opening sentence."
+];
+
+const FEYNMAN_STARTERS = [
+  "How does DNS actually resolve a domain name?",
+  "Why does compound interest grow so fast?",
+  "What causes the seasons?",
+  "How does a plane's wing generate lift?",
+  "Why is the sky blue?",
+  "How does encryption keep a message secret?",
+  "What makes the Suez Canal so economically important?",
+  "How does vaccination train the immune system?",
+  "Why do interest rate changes move markets?",
+  "How does GPS know where you are?"
+];

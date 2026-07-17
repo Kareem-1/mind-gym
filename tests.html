@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Mind Gym — regression suite</title>
+<link rel="stylesheet" href="css/style.css">
+<!--
+  WARNING: this suite CLEARS the mindgym_v1 localStorage key and reseeds it.
+  Export your real data first (Knowledge -> Backup) if you use the app in this
+  browser profile. See DEVELOPMENT.md § Running the tests.
+-->
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="logo"><div class="logo-mark">MG</div><div><div class="logo-title">Mind Gym</div><div class="logo-sub">tests</div></div></div>
+    <nav>
+      <button class="nav-btn active" data-view="dashboard">Today</button>
+      <button class="nav-btn" data-view="session">Session</button>
+      <button class="nav-btn" data-view="train">Trainers</button>
+      <button class="nav-btn" data-view="learn">Knowledge</button>
+      <button class="nav-btn" data-view="stats">Progress</button>
+    </nav>
+    <div class="sidebar-footer"><div id="streak-widget"><span id="streak-flame">●</span><span id="streak-count">0</span> day streak</div></div>
+  </aside>
+  <main id="main">
+    <section id="view-dashboard" class="view active"></section>
+    <section id="view-session" class="view"></section>
+    <section id="view-train" class="view"></section>
+    <section id="view-learn" class="view"></section>
+    <section id="view-stats" class="view"></section>
+  </main>
+</div>
+<div id="modal-root"></div>
+<pre id="test-results" style="padding:20px;font-size:14px;color:#e6edf3;"></pre>
+
+<script src="js/data.js"></script>
+<script src="js/store.js"></script>
+<script src="js/srs.js"></script>
+<script src="js/trainers.js"></script>
+<script src="js/coach.js"></script>
+<script src="js/knowledge.js"></script>
+<script src="js/app.js"></script>
+<script>
+window.addEventListener("error", e => log("WINDOW-ERROR: " + e.message + " @ " + e.filename + ":" + e.lineno));
+const results = [];
+let failures = 0;
+function log(s) { results.push(s); document.getElementById("test-results").textContent = results.join("\n"); }
+function assert(name, cond) { if (!cond) failures++; log((cond ? "PASS" : "FAIL") + " | " + name); }
+
+document.addEventListener("DOMContentLoaded", () => {
+  localStorage.removeItem("mindgym_v1"); // clean slate (see warning above)
+  try {
+    // ============ store & seeding ============
+    Store.load();
+    assert("seed: 4 decks", Store.decks().length === 4);
+    assert("seed: >140 cards", Store.state.cards.length > 140);
+    assert("pacing on fresh install: due = newPerDay, not everything",
+      Store.dueCards().length === Store.state.profile.settings.newPerDay);
+    assert("pacing: new cards interleave decks", new Set(Store.dueCards().map(c => c.deck)).size === 4);
+
+    // ============ migration (v1 -> v2 state upgrade) ============
+    const v1State = { cards: [{ id: 1, deck: "X", front: "q", back: "a", ef: 2.5, interval: 0, reps: 0, lapses: 0, due: todayStr(), created: todayStr() }],
+      concepts: [], sessions: {}, drills: {}, reviewLog: [], seeded: true, nextId: 2 };
+    localStorage.setItem("mindgym_v1", JSON.stringify(v1State));
+    Store.load();
+    assert("migrate: profile added", Store.state.profile && Store.state.profile.onboarded === false);
+    assert("migrate: milestones/reviewOutcomes added", Array.isArray(Store.state.milestones) && Array.isArray(Store.state.reviewOutcomes));
+    assert("migrate: settings default", Store.state.profile.settings.sessionLength === "standard");
+    assert("migrate: existing data preserved", Store.state.cards.length === 1 && Store.state.cards[0].deck === "X");
+    localStorage.removeItem("mindgym_v1");
+    Store.load(); // fresh reseed for the rest
+
+    // ============ SRS ============
+    const card = Store.state.cards[0];
+    SRS.grade(card, 2);
+    assert("SRS good new card -> interval 1", card.interval === 1 && card.due === addDays(todayStr(), 1));
+    SRS.grade(card, 2);
+    assert("SRS 2nd good -> interval 6", card.interval === 6);
+    const ivBefore = card.interval;
+    SRS.grade(card, 3);
+    assert("SRS easy grows interval", card.interval > ivBefore);
+    SRS.grade(card, 0);
+    assert("SRS again resets to due today", card.interval === 0 && card.due === todayStr() && card.lapses === 1);
+    const prev = SRS.preview(card);
+    assert("SRS preview returns labels", prev.again === "today" && !!prev.good);
+
+    // ============ concepts ============
+    const c = Store.addConcept("Test concept", "First explanation");
+    assert("concept created due in 2 days", c.due === addDays(todayStr(), 2));
+    SRS.gradeConcept(c, 2);
+    assert("concept solid -> interval >= 5", c.interval >= 5);
+
+    // ============ cards add/delete ============
+    const n0 = Store.state.cards.length;
+    const nc = Store.addCard("My Cards", "Q?", "A.");
+    assert("addCard works", Store.state.cards.length === n0 + 1);
+    Store.deleteCard(nc.id);
+    assert("deleteCard works", Store.state.cards.length === n0);
+
+    // ============ retention outcomes ============
+    Store.logReviewOutcome("AWS SAA", 2);
+    Store.logReviewOutcome("AWS SAA", 0);
+    assert("review outcomes logged", Store.state.reviewOutcomes.length === 2);
+
+    // ============ new-card pacing ============
+    assert("pacing: due capped at newPerDay", Store.dueCards().length === Store.state.profile.settings.newPerDay);
+    assert("pacing: backlog = never-introduced cards", Store.backlogCount() === Store.state.cards.filter(c => !c.intro).length);
+    const firstCard = Store.dueCards()[0];
+    Store.markIntroduced(firstCard);
+    assert("pacing: intro marked once", firstCard.intro === todayStr() && Store.newIntroducedToday() === 1);
+    // introduced card counts as review, allowance shrinks: total stays newPerDay
+    assert("pacing: quota respected after intro", Store.dueCards().length === Store.state.profile.settings.newPerDay);
+    // introduce up to the full quota -> no more new cards offered
+    for (const c of Store.dueCards()) Store.markIntroduced(c);
+    assert("pacing: quota exhausted", Store.dueCards().every(c => c.intro !== null));
+    assert("pacing: deck due counts respect quota", Store.decks().reduce((a, d) => a + d.due, 0) === Store.dueCards().length);
+
+    // ============ sessions & streak ============
+    assert("streak starts 0", Store.streak() === 0);
+    Store.markSessionPart("review"); Store.markSessionPart("memory");
+    Store.markSessionPart("focus"); Store.markSessionPart("feynman");
+    assert("session completes after 4 parts", Store.sessionToday().completed === true);
+    assert("streak becomes 1", Store.streak() === 1);
+
+    // ============ drills log ============
+    Store.logDrill("digitspan", 6, { nextLevel: 6 });
+    Store.logDrill("digitspan", 7, { nextLevel: 7 });
+    assert("drill log + best", Store.bestDrill("digitspan") === 7 && Store.lastDrill("digitspan").meta.nextLevel === 7);
+    assert("drill runs timestamped", typeof Store.lastDrill("digitspan").ts === "number");
+    assert("recentAvg", Store.recentAvg("digitspan", 2) === 6.5);
+
+    // ============ coach: skill & composer ============
+    assert("skillRatio null for untried", Coach.skillRatio("schulte") === null);
+    assert("skillRatio computed", Math.abs(Coach.skillRatio("digitspan") - 6.5 / 7) < 0.01);
+    for (const len of ["quick", "standard", "deep"]) {
+      const plan = Coach.composeSession(len);
+      const expected = { quick: 1, standard: 2, deep: 3 }[len];
+      assert(`composer ${len}: ${expected} drill(s)`, plan.drills.length === expected);
+      assert(`composer ${len}: valid ids + reasons`, plan.drills.every(d => TRAINER_BY_ID[d.id] && d.reason));
+      assert(`composer ${len}: review cap set`, plan.reviewCap > 0);
+    }
+    // untried drills get priority
+    const std = Coach.composeSession("standard");
+    assert("composer prioritizes untried", std.drills.every(d => (Store.state.drills[d.id] || []).length === 0));
+
+    // ============ coach: insights & forecast ============
+    const ins = Coach.insights();
+    assert("insights returns 1..4 items", ins.length >= 1 && ins.length <= 4);
+    assert("insights have kind+text", ins.every(i => i.kind && i.text));
+    const fc = Coach.forecast();
+    assert("forecast is 7 days starting today", fc.length === 7 && fc[0].label === "Today" && fc[0].count === Store.dueCards().length);
+
+    // ============ coach: milestones ============
+    const fresh = Coach.checkMilestones();
+    assert("milestones: span6 + concept1 earned", Store.hasMilestone("span6") && Store.hasMilestone("concept1"));
+    assert("milestones: no double-earn", Coach.checkMilestones().length === 0);
+
+    // ============ assessments ============
+    assert("assessment due initially", Store.assessmentDue() === true);
+    Store.saveAssessment({ digitspan: 6, nback: 50, schulte: 45, wordrecall: 7, names: 60, detailflash: 50 });
+    assert("baseline set from first assessment", Store.state.profile.baseline.digitspan === 6);
+    assert("assessment no longer due", Store.assessmentDue() === false);
+    Store.saveAssessment({ digitspan: 8, nback: 70, schulte: 38, wordrecall: 9, names: 80, detailflash: 75 });
+    assert("baseline unchanged by second assessment", Store.state.profile.baseline.digitspan === 6);
+    assert("assessments accumulate", Store.state.profile.assessments.length === 2);
+
+    // ============ export/import ============
+    const dump = Store.export();
+    Store.import(dump);
+    assert("export/import round trip", Store.state.cards.length === n0 && Store.state.profile.baseline.digitspan === 6);
+    let importFailed = false;
+    try { Store.import('{"nope":true}'); } catch (e) { importFailed = true; }
+    assert("import rejects invalid file", importFailed);
+
+    // ============ views render ============
+    Store.state.profile.onboarded = true; Store.save(); // skip welcome screen
+    for (const v of ["dashboard", "session", "train", "learn", "stats"]) {
+      try { App.show(v); assert("view renders: " + v, document.getElementById("view-" + v).children.length > 0); }
+      catch (e) { assert("view renders: " + v + " (" + e.message + ")", false); }
+    }
+    // welcome screen renders for non-onboarded users
+    Store.state.profile.onboarded = false; Store.save();
+    App.show("dashboard");
+    assert("welcome renders for new user", document.getElementById("view-dashboard").textContent.includes("baseline"));
+    Store.state.profile.onboarded = true; Store.save();
+
+    // ============ trainers boot ============
+    for (const t of TRAINERS) {
+      try {
+        const box = document.createElement("div");
+        document.body.appendChild(box);
+        t.run(box, () => {});
+        assert("trainer boots: " + t.id, box.children.length > 0);
+        clearAllTimers();
+        box.remove();
+      } catch (e) { assert("trainer boots: " + t.id + " (" + e.message + ")", false); }
+    }
+
+    // ============ missions ============
+    const m = Store.missionToday();
+    assert("mission exists with text", typeof m.text === "string" && m.text.length > 10 && m.done === false);
+    Store.completeMission();
+    assert("mission completes", Store.missionToday().done === true && Store.missionsCompleted() === 1);
+    assert("mission milestone earns", Coach.checkMilestones().some(x => x.id === "mission1") && Store.hasMilestone("mission1"));
+
+    // ============ card editing ============
+    const ec = Store.addCard("My Cards", "before?", "old");
+    Store.updateCard(ec.id, "My Cards", "after?", "new");
+    assert("updateCard edits in place", Store.state.cards.find(c => c.id === ec.id).front === "after?" &&
+      Store.state.cards.find(c => c.id === ec.id).back === "new");
+    Store.deleteCard(ec.id);
+
+    // ============ export marks lastBackup ============
+    Store.state.lastBackup = null; Store.save();
+    Store.export();
+    assert("export records backup date", Store.state.lastBackup === todayStr());
+
+    // ============ echo recall present ============
+    assert("echo recall registered", !!TRAINER_BY_ID.echorecall && MEMORY_TRAINERS.includes("echorecall"));
+    assert("echo recall has skill target + tips", SKILL_TARGETS.echorecall > 0 && COACH_TIPS.echorecall.length >= 2);
+
+    // ============ review flow (grades + retention hookup) ============
+    const root = document.getElementById("view-learn");
+    App.show("learn");
+    const outcomesBefore = Store.state.reviewOutcomes.length;
+    let finished = false;
+    Knowledge.startReview(root, null, () => { finished = true; }, 1);
+    const revealBtn = [...root.querySelectorAll("button")].find(b => b.textContent === "Show answer");
+    assert("review shows card", !!revealBtn);
+    revealBtn.click();
+    const goodBtn = [...root.querySelectorAll("button")].find(b => b.textContent.startsWith("Good"));
+    assert("grade buttons appear", !!goodBtn);
+    goodBtn.click();
+    assert("review completes via callback", finished === true);
+    assert("review logs retention outcome", Store.state.reviewOutcomes.length === outcomesBefore + 1);
+
+    // ============ session composer integration ============
+    const plan = Coach.composeSession("quick");
+    assert("quick plan drill is solo", plan.drills[0].solo === true);
+
+    log(failures === 0 ? "--- ALL TESTS PASSED ---" : `--- ${failures} FAILURE(S) ---`);
+  } catch (e) {
+    log("FATAL: " + e.message + "\n" + e.stack);
+  }
+});
+</script>
+</body>
+</html>
