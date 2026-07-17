@@ -182,7 +182,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // ============ views render ============
     Store.state.profile.onboarded = true; Store.save(); // skip welcome screen
-    for (const v of ["dashboard", "session", "train", "learn", "stats"]) {
+    for (const v of ["dashboard", "session", "capture", "train", "learn", "stats"]) {
       try { App.show(v); assert("view renders: " + v, document.getElementById("view-" + v).children.length > 0); }
       catch (e) { assert("view renders: " + v + " (" + e.message + ")", false); }
     }
