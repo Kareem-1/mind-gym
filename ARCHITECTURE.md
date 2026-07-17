@@ -9,19 +9,21 @@ in `localStorage`. This document explains how the pieces fit together.
 Scripts are loaded in dependency order by `index.html`:
 
 ```
-data.js       static seed content (decks, word/name pools)     — no dependencies
+data.js       static seed content (decks, pools, missions)     — no dependencies
 store.js      persistence + date helpers (todayStr, addDays)   — no dependencies
 srs.js        spaced-repetition scheduling                     — uses Store
-trainers.js   the six drills + DOM helpers (el) + timer registry — uses Store
-coach.js      personalization: tips, composer, insights, milestones, assessments — uses Store, TRAINERS
+trainers.js   drills + DOM helpers (el) + timer registry       — uses Store
+coach.js      tips, composer, insights, milestones, curation   — uses Store, TRAINERS
+intake.js     capture inbox, Gemini generate, why-keep UI      — uses Store, Coach, el
 knowledge.js  decks / review flow / Feynman studio UI          — uses Store, SRS, el
 app.js        shell: navigation, views, session state machine  — uses everything above
 ```
 
 Everything is attached to a handful of globals (`Store`, `SRS`, `Coach`,
-`Knowledge`, `App`, `TRAINERS`, plus helpers `el`, `todayStr`, `addDays`,
-`shuffle`, `dTimeout`, `dInterval`, `clearAllTimers`). There are no modules or
-imports by design — the app must run from a `file://` URL or any static host.
+`Intake`, `Knowledge`, `App`, `TRAINERS`, plus helpers `el`, `todayStr`,
+`addDays`, `shuffle`, `dTimeout`, `dInterval`, `clearAllTimers`). There are no
+modules or imports by design — the app must run from a `file://` URL or any
+static host.
 
 ## Data model
 
@@ -40,7 +42,28 @@ documentation. Summary:
 | `profile`        | `onboarded`, `baseline` scores, `assessments[]`, `settings.{sessionLength, newPerDay}` |
 | `milestones`     | earned achievements `[{id, date}]` |
 | `missions`       | daily real-life missions `{"YYYY-MM-DD": {idx, done}}` (texts live in data.js MISSIONS) |
+| `inbox`          | unprocessed captures `[{id, text, created}]` |
+| `captureStats`   | `{captured, processed, discarded}` |
+| `dayRecalls`     | nightly episodic recall `[{date, text}]` |
+| `comprehensionLog` | connection/elaboration/curation acts |
+| `curationLog`    | importance judgments `[{date, action, text, reason, rating}]` |
+| `freezes`        | streak insurance `{available, earnedFor}` |
+| `metricLog`      | daily cognitive snapshots |
 | `lastBackup`     | date of last export, drives backup-nudge insights |
+
+### Content pipeline & curation
+
+Captures land in `inbox` (quick) or become draft cards via paste+Gemini /
+manual templates. **Nothing enters spaced review until the user approves it.**
+Gemini is instructed to quote the source; the UI shows the quote and requires
+checkbox approval. Before save, `Intake.renderWhyKeep` shows a criteria-based
+`Coach.importanceHint` and a rotating "why keep this?" prompt. Discarding logs
+to `curationLog` and increments `captureStats.discarded`.
+
+`Coach` also runs keep/discard practice scenarios (`renderCurationPractice`)
+from Capture and as a rotating comprehension act. Honest product claim: this
+trains *metacognitive curation habits* (noticing signal vs noise); it does not
+raise IQ.
 
 **Dates are local-time strings** (`"YYYY-MM-DD"` via `todayStr()`), never UTC —
 this avoids "due tomorrow" bugs around midnight. Comparisons are plain string

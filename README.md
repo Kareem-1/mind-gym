@@ -1,13 +1,16 @@
 # Mind Gym
 
-A personal daily training app for memory, focus, and deep understanding.
-No accounts, no servers, no tracking — everything lives on your device.
+A personal nightly practice for **retention**, **understanding**, **focus/presence**,
+and **curation** (noticing what's worth keeping). No accounts, no servers — data
+stays on your device.
+
+Honest limit: it builds memory habits and judgment; it does not magically raise IQ.
 
 ## How to start it
 
-**Easiest:** double-click `Start Mind Gym.bat`. It starts a tiny local server and opens the app in your browser.
+**Easiest:** double-click `Start Mind Gym.bat`.
 
-Or manually:
+Or:
 
 ```
 cd mind-gym
@@ -16,55 +19,34 @@ python -m http.server 8642
 
 then open http://localhost:8642
 
-(Opening `index.html` directly also works in most browsers, but the server way enables the PWA/offline features.)
+## What's inside (v3)
 
-## What's inside
-
-- **Baseline assessment & monthly check-ins** — all six drills back-to-back;
-  your first run becomes the baseline every future improvement is measured against.
-- **Personalized Daily Session** — Quick (10 min) / Standard (20 min) / Deep (30 min).
-  The app composes each session from your data, targeting your weakest skills:
-  spaced review → drill(s) picked for you → Feynman explanation.
-- **Coach layer** — technique tips before every drill, and "Coach's notes" on the
-  dashboard: data-driven insights (retention dips, plateaus, streak risk,
-  time-of-day patterns, review backlog advice).
-- **Trainers** — seven drills: Digit Span, Dual N-Back, Focus Grid (Schulte),
-  Word Recall, Echo Recall (spoken words — listening memory), Names & Details,
-  Detail Flash. All adaptive and procedurally generated.
-- **Real-life presence missions** — one daily challenge deployed outside the app
-  (notice, recall, listen), because presence transfers through real-world reps.
-- **Knowledge** — spaced-repetition flashcards (SM-2 scheduling) with new-card
-  pacing (~20/day so you're never buried), search, and editing. Ships with
-  starter decks: AWS SAA, World Geography, Famous Places & Food, Egypt.
-  Add your own cards — that's where the real value is.
-- **Feynman concepts** — write plain-word explanations of things you're studying;
-  the app makes you re-explain them from scratch days later and shows you the diff.
-- **Progress** — streak, session calendar, baseline comparison, per-deck retention,
-  23 milestones, 7-day review forecast, per-trainer trend charts.
+- **Capture** — quick inbox, paste-and-generate (optional Gemini free API key),
+  importance coaching, "why keep this?" before encoding, keep/discard practice.
+- **Tonight's session** — Minimal 5 / Standard 20 / Deep 30 min:
+  process inbox → spaced review → comprehension act (Feynman / connect /
+  elaborate / curation) → optional drill warm-down → day recall before sleep.
+- **Knowledge** — SM-2 spaced repetition, new-card pacing (~20/day), search, edit.
+  Starter decks: AWS SAA, World Geography, Famous Places & Food, Egypt.
+- **Trainers** — Digit Span, Dual N-Back, Focus Grid, Word Recall, Echo Recall,
+  Names & Details, Detail Flash (warm-down; limited far-transfer evidence).
+- **Adherence** — streak freezes, comeback backlog spread, presence missions.
+- **Progress** — split into Cognitive change vs Consistency (honest labels).
 
 ## Documentation
 
-- `ARCHITECTURE.md` — modules, data model, scheduling math, rendering model
-- `DEVELOPMENT.md` — how to run tests, add trainers/decks/milestones/insights, conventions
+- `ARCHITECTURE.md` — modules, data model, curation pipeline, scheduling
+- `DEVELOPMENT.md` — how to extend and test
 - `CHANGELOG.md` — release history
-- `tests.html` — regression suite (**warning: wipes local app data — export first**)
+- `tests.html` — regression suite (**wipes local data — export first**)
 
-## Using it on your phone
+## Phone / PWA
 
-Your data is stored per-device (localStorage), with Export/Import in the
-Knowledge tab to move it between devices.
+Export/Import moves data between devices. For a permanent URL: push this folder
+to GitHub Pages, then "Add to Home Screen". Same Wi‑Fi: `http://YOUR_LAN_IP:8642`.
 
-Two options:
+## Gemini (optional, free)
 
-1. **Same Wi-Fi:** start the server on your laptop, find your laptop's IP
-   (`ipconfig` → IPv4), then open `http://YOUR_IP:8642` on your phone and use
-   "Add to Home Screen".
-2. **Anywhere (recommended):** push this folder to a GitHub repository and enable
-   GitHub Pages — you get a free URL that works on any device, installable as a PWA
-   with offline support.
-
-## A note on the AWS deck
-
-The AWS SAA cards were written as study reinforcement. They're accurate to the
-best of current knowledge, but always defer to official AWS docs and your course
-material — and add your own cards for anything you get wrong in practice exams.
+Capture → AI settings → paste a key from
+[aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+Without a key, paste mode is manual templates — everything still works.

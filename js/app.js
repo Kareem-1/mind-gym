@@ -15,8 +15,17 @@ const App = {
     document.querySelectorAll(".nav-btn").forEach(btn => {
       btn.addEventListener("click", () => App.show(btn.dataset.view));
     });
-    const requested = new URLSearchParams(location.search).get("view");
-    App.show(requested && document.getElementById("view-" + requested) ? requested : "dashboard");
+    // PWA share target: text shared from other apps lands in the inbox
+    const params = new URLSearchParams(location.search);
+    const shared = [params.get("title"), params.get("text"), params.get("url")].filter(Boolean).join("\n");
+    if (shared) {
+      Store.addInboxItem(shared);
+      history.replaceState(null, "", location.pathname);
+      App.show("capture");
+    } else {
+      const requested = params.get("view");
+      App.show(requested && document.getElementById("view-" + requested) ? requested : "dashboard");
+    }
     App.refreshSidebar();
     // PWA service worker (https/localhost only; silently skipped on file://)
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
@@ -37,6 +46,7 @@ const App = {
     const root = document.getElementById("view-" + App.activeView);
     if (App.activeView === "dashboard") App.renderDashboard(root);
     if (App.activeView === "session") App.renderSessionIntro(root);
+    if (App.activeView === "capture") Intake.renderCaptureView(root);
     if (App.activeView === "train") App.renderTrainers(root);
     if (App.activeView === "learn") Knowledge.renderLearnView(root);
     if (App.activeView === "stats") App.renderStats(root);
@@ -77,27 +87,42 @@ const App = {
         `🏅 <b>Milestone unlocked:</b> ${fresh.map(m => `${m.name} — ${m.desc}`).join(" · ")}` }));
     }
 
+    const freezes = Store.state.freezes.available;
     const hero = el("div", { class: "hero" },
       el("h1", null, `${greet}, Kareem`),
       el("p", { class: "subtitle", style: "margin-bottom:0;" },
         sess.completed
-          ? "Today's session is done. Your brain is compounding."
-          : "Show up. The app handles the rest."),
+          ? "Tonight's session is done. Sleep well — that's when it consolidates."
+          : "You're someone who processes their day. Tonight's session is how."),
       el("div", { class: "stat-row" },
-        el("div", { class: "stat" }, el("div", { class: "num amber" }, String(streak)), el("div", { class: "lbl" }, "day streak")),
+        el("div", { class: "stat" }, el("div", { class: "num amber" }, String(streak) + (freezes ? " ❄" + freezes : "")), el("div", { class: "lbl" }, freezes ? `day streak · ${freezes} freeze${freezes > 1 ? "s" : ""} banked` : "day streak")),
         el("div", { class: "stat" }, el("div", { class: "num blue" }, String(due)), el("div", { class: "lbl" }, "cards due")),
-        el("div", { class: "stat" }, el("div", { class: "num green" }, String(dueC)), el("div", { class: "lbl" }, "concepts due")),
+        el("div", { class: "stat" }, el("div", { class: "num green" }, String(Store.state.inbox.length)), el("div", { class: "lbl" }, "in capture inbox")),
       ),
       el("div", { class: "btn-row" },
         sess.completed
           ? el("button", { class: "btn big", onclick: () => App.show("train") }, "Extra training")
-          : el("button", { class: "btn primary big", onclick: () => App.show("session") }, "Start today's session"),
+          : el("button", { class: "btn primary big", onclick: () => App.show("session") }, "Start tonight's session"),
+        el("button", { class: "btn big", onclick: () => App.show("capture") }, "Quick capture"),
         Store.assessmentDue() && Store.state.profile.baseline
           ? el("button", { class: "btn big", onclick: () => App.startAssessment(root) }, "Monthly check-in")
           : null
       )
     );
     root.append(hero);
+
+    // comeback mode: a big overdue pile means life happened — spread it, don't fight it
+    const overdue = Store.overdueCount();
+    if (overdue > 60) {
+      const banner = el("div", { class: "feedback-banner info", html:
+        `<b>Welcome back.</b> ${overdue} reviews piled up while you were away — that's normal, not failure. One tap spreads them over the next 5 days so tonight stays light. ` });
+      banner.append(el("button", { class: "btn small primary", style: "margin-left:8px;", onclick: () => {
+        const n = Store.spreadBacklog(5);
+        banner.replaceWith(el("div", { class: "feedback-banner good" }, `${n} reviews rescheduled across the week. Tonight is a normal session again.`));
+        App.refreshSidebar();
+      } }, "Spread my backlog"));
+      root.append(banner);
+    }
 
     // coach's notes (insights engine)
     root.append(el("h2", null, "Coach's notes"));
@@ -130,20 +155,20 @@ const App = {
     }
     root.append(fcRow);
 
-    // today's parts checklist
+    // tonight's parts checklist (review + day recall are the streak-carrying core)
     const parts = [
-      ["review", "Spaced review", `${due} cards waiting`],
-      ["memory", "Working-memory drill", "picked for your weakest skill"],
-      ["focus", "Focus & presence drill", "picked for your weakest skill"],
-      ["feynman", "Feynman explanation", dueC ? `${dueC} concept(s) due` : "write or revisit a concept"]
+      ["review", "Spaced review", `${due} cards waiting`, true],
+      ["dayrecall", "Day recall", "replay today before sleep", true],
+      ["comprehension", "Comprehension act", "Feynman / connections / elaboration", false],
+      ["intake", "Inbox processing", `${Store.state.inbox.length} captures waiting`, false]
     ];
-    root.append(el("h2", null, "Today's session"));
+    root.append(el("h2", null, "Tonight's session"));
     const grid = el("div", { class: "grid" });
-    parts.forEach(([key, title, sub]) => {
+    parts.forEach(([key, title, sub, core]) => {
       grid.append(el("div", { class: "card" },
         el("h3", null, (sess.parts[key] ? "✓ " : "") + title),
         el("p", null, sess.parts[key] ? "Done" : sub),
-        el("span", { class: `tag ${sess.parts[key] ? "green" : ""}` }, sess.parts[key] ? "complete" : "pending")
+        el("span", { class: `tag ${sess.parts[key] ? "green" : core ? "" : "amber"}` }, sess.parts[key] ? "complete" : core ? "core" : "if time allows")
       ));
     });
     root.append(grid);
@@ -156,9 +181,10 @@ const App = {
       el("div", { class: "hero" },
         el("h1", null, "Welcome to Mind Gym"),
         el("p", { class: "subtitle", style: "margin-bottom:0;", html:
-          `This app trains four things: <b>retention</b> (spaced-repetition flashcards), <b>working memory</b> (adaptive drills),
-           <b>focus & presence</b> (observation drills), and <b>deep understanding</b> (Feynman re-explanations).<br><br>
-           One guided session a day. The app picks your exercises based on your data. Your only job is showing up.` })),
+          `This app trains <b>retention</b> (spaced review of what you choose to keep), <b>understanding</b> (explain, connect, elaborate),
+           <b>focus & presence</b>, and <b>curation</b> — noticing what's worth keeping vs noise.<br><br>
+           Honest limit: it builds judgment and memory habits; it does not magically raise IQ.
+           One guided session before sleep. Your only job is showing up.` })),
       el("h2", null, "Step 1: your baseline"),
       el("div", { class: "card" },
         el("p", { html: `Before anything else, run the <b>baseline assessment</b> — every drill once, ~14 minutes.
@@ -241,14 +267,14 @@ const App = {
 
   // ================= DAILY SESSION =================
 
-  /** Session lobby: pick a length, see the personalized plan, begin. */
+  /** Session lobby: pick a length, see tonight's composed plan, begin. */
   renderSessionIntro(root) {
     root.innerHTML = "";
     const sess = Store.sessionToday();
     if (sess.completed) {
       root.append(
-        el("h1", null, "Daily Session"),
-        el("div", { class: "empty-note", html: `<b style="color:var(--green)">✓ Today's session is complete.</b><br>Come back tomorrow — the streak is the product. Want more? Hit the Trainers tab.` })
+        el("h1", null, "Tonight's Session"),
+        el("div", { class: "empty-note", html: `<b style="color:var(--green)">✓ Tonight's session is complete.</b><br>Sleep is the second half of the workout — memories consolidate while you're out. Want more anyway? Trainers tab.` })
       );
       return;
     }
@@ -265,86 +291,214 @@ const App = {
       } }, `${label} · ${mins} min`);
 
     root.append(
-      el("h1", null, "Daily Session"),
-      el("p", { class: "subtitle" }, "Composed for you from your data — weakest skills first."),
+      el("h1", null, "Tonight's Session"),
+      el("p", { class: "subtitle" }, "Best done as the last thing before sleep — review right before rest measurably improves consolidation. Brutal day? Minimal mode keeps the flame in 5 minutes."),
       el("div", { class: "btn-row", style: "margin-bottom:20px;" },
-        lengthBtn("quick", "Quick", 10),
+        lengthBtn("quick", "Minimal", 5),
         lengthBtn("standard", "Standard", 20),
         lengthBtn("deep", "Deep", 30))
     );
 
     const grid = el("div", { class: "grid" });
+    let n = 1;
+    if (plan.intake && Store.state.inbox.length) {
+      grid.append(el("div", { class: "card" },
+        el("h3", null, `${n++} · Process your inbox`),
+        el("p", null, `${Store.state.inbox.length} capture(s) from your day, turned into memory`),
+        el("span", { class: "tag" }, "your life, kept")));
+    }
     grid.append(el("div", { class: "card" },
-      el("h3", null, "1 · Spaced review"),
-      el("p", null, `${Math.min(due, plan.reviewCap)} of your due cards`),
+      el("h3", null, `${n++} · Spaced review`),
+      el("p", null, `${Math.min(due, plan.reviewCap)} due cards, timed for the edge of forgetting`),
       el("span", { class: "tag" }, "memory that lasts")));
-    plan.drills.forEach((d, i) => {
+    if (plan.comprehension) {
+      grid.append(el("div", { class: "card" },
+        el("h3", null, `${n++} · Comprehension act`),
+        el("p", null, "Rotates nightly: re-explain, connect ideas, elaborate, or practice what's worth keeping."),
+        el("span", { class: "tag amber" }, "understanding")));
+    }
+    plan.drills.forEach(d => {
       const tr = TRAINER_BY_ID[d.id];
       grid.append(el("div", { class: "card" },
-        el("h3", null, `${i + 2} · ${tr.name}`),
+        el("h3", null, `${n++} · ${tr.name} (warm-down)`),
         el("p", null, `Why: ${d.reason}.`),
         el("span", { class: `tag ${tr.tagClass}` }, tr.tag)));
     });
     grid.append(el("div", { class: "card" },
-      el("h3", null, `${plan.drills.length + 2} · Feynman`),
-      el("p", null, "Explain a concept from scratch in plain words."),
-      el("span", { class: "tag amber" }, "understanding")));
+      el("h3", null, `${n++} · Day recall`),
+      el("p", null, "Replay today — what you learned, noticed, heard. The bedtime closer."),
+      el("span", { class: "tag green" }, "presence")));
     root.append(grid,
       el("div", { class: "btn-row" }, el("button", { class: "btn primary big", onclick: () => App.runSession(root, plan) }, "Begin")));
   },
 
   /**
-   * The daily-session state machine: review → plan.drills (1–3) → Feynman → finish.
-   * Quick sessions have one drill which satisfies both the memory and focus parts.
+   * The nightly session state machine (v3). Steps are composed from the plan:
+   *   [intake] -> review -> [comprehension] -> [drills] -> day recall -> finish
+   * Review + day recall carry the streak; everything else enriches.
    */
   runSession(root, plan) {
-    const totalSteps = 2 + plan.drills.length; // review + drills + feynman
+    const steps = [];
+    if (plan.intake && Store.state.inbox.length) steps.push({ kind: "intake", label: "Process your inbox" });
+    steps.push({ kind: "review", label: "Spaced review" });
+    if (plan.comprehension) steps.push({ kind: "comprehension", label: "Comprehension act" });
+    for (const d of plan.drills) steps.push({ kind: "drill", drill: d, label: TRAINER_BY_ID[d.id].name + " (warm-down)" });
+    steps.push({ kind: "dayrecall", label: "Day recall" });
+
     let stepIdx = 0;
-    Store.markSessionDrills(Object.fromEntries(plan.drills.map(d => [d.category, d.id])));
+    if (plan.drills.length) Store.markSessionDrills(Object.fromEntries(plan.drills.map(d => [d.category, d.id])));
 
     const header = (label) => {
+      clearAllTimers();
       root.innerHTML = "";
       root.append(
         el("div", { class: "session-progress" },
-          ...Array.from({ length: totalSteps }, (_, i) => el("div", { class: "seg" + (i < stepIdx ? " done" : "") }))),
-        el("div", { class: "session-step-label" }, `Step ${Math.min(stepIdx + 1, totalSteps)} of ${totalSteps} — ${label}`)
+          ...steps.map((_, i) => el("div", { class: "seg" + (i < stepIdx ? " done" : "") }))),
+        el("div", { class: "session-step-label" }, `Step ${Math.min(stepIdx + 1, steps.length)} of ${steps.length} — ${label}`)
       );
       const arena = el("div", { id: "arena" });
       root.append(arena);
       return arena;
     };
 
-    const interstitial = (summaryHtml, nextLabel, next) => {
+    const next = () => {
+      stepIdx++;
+      if (stepIdx >= steps.length) return finish();
+      render(steps[stepIdx]);
+    };
+
+    const interstitial = (summaryHtml) => {
+      const upcoming = steps[stepIdx + 1];
       const arena = header("nice work");
       arena.append(
         el("div", { style: "font-size:40px;margin-bottom:6px;" }, "✓"),
         el("p", { class: "drill-instruction", html: summaryHtml }),
-        el("div", { class: "btn-row" }, el("button", { class: "btn primary big", onclick: next }, nextLabel))
+        el("div", { class: "btn-row" }, el("button", { class: "btn primary big", onclick: next }, upcoming ? `Next: ${upcoming.label}` : "Finish"))
       );
       App.refreshSidebar();
     };
 
-    // --- step 1: review ---
+    const render = (step) => {
+      if (step.kind === "intake") return stepIntake();
+      if (step.kind === "review") return stepReview();
+      if (step.kind === "comprehension") return stepComprehension();
+      if (step.kind === "drill") return stepDrill(step.drill);
+      if (step.kind === "dayrecall") return stepDayRecall();
+    };
+
+    // --- intake: turn today's captures into knowledge ---
+    const stepIntake = () => {
+      const arena = header("Process your inbox");
+      const renderList = () => {
+        arena.innerHTML = "";
+        const items = Store.state.inbox.slice(0, 3);
+        if (!items.length) {
+          Store.markSessionPart("intake");
+          return interstitial("<b>Inbox clear.</b> Everything you captured today is either knowledge now or consciously let go.");
+        }
+        arena.append(
+          el("div", { class: "feedback-banner info", style: "font-weight:500;margin-bottom:12px;", html:
+            `<b>Curate before you encode.</b> Useful in 6 months? Principle vs trivia? Connects to something you know? Discarding noise is skill.` }),
+          el("p", { class: "drill-instruction", style: "margin-bottom:14px;" },
+          el("b", null, `${Store.state.inbox.length} capture(s) from your day. `),
+          "Turn each into a question, or let it go — both are decisions, only one is forgetting."));
+        for (const item of items) arena.append(Intake.inboxRow(item, renderList));
+        arena.append(el("div", { class: "btn-row" },
+          el("button", { class: "btn", onclick: () => { Store.markSessionPart("intake"); interstitial("Inbox parked — the rest waits for you in the Capture tab."); } }, "Continue to review →")));
+      };
+      renderList();
+    };
+
+    // --- review: the core ---
     const stepReview = () => {
       const arena = header("Spaced review");
       if (Store.dueCards().length === 0) {
         Store.markSessionPart("review");
-        stepIdx++;
-        return interstitial("No cards were due — your reviews are fully caught up.", nextDrillLabel(0), () => stepDrill(0));
+        return interstitial("No cards were due — your reviews are fully caught up.");
       }
       Knowledge.startReview(arena, null, (count) => {
         Store.markSessionPart("review");
-        stepIdx++;
-        interstitial(`<b>${count} cards reviewed.</b> Each one just moved deeper into long-term memory.`, nextDrillLabel(0), () => stepDrill(0));
+        interstitial(`<b>${count} cards reviewed.</b> Each one just moved deeper into long-term memory — and sleep tonight will finish the job.`);
       }, plan.reviewCap);
     };
 
-    const nextDrillLabel = i => i < plan.drills.length ? `Next: ${TRAINER_BY_ID[plan.drills[i].id].name}` : "Next: Feynman";
+    // --- comprehension: rotating act ---
+    const stepComprehension = () => {
+      const arena = header("Comprehension act");
+      const act = Coach.comprehensionAct();
 
-    // --- steps 2..n: drills from the plan ---
-    const stepDrill = (i) => {
-      if (i >= plan.drills.length) return stepFeynman();
-      const d = plan.drills[i];
+      if (act.type === "feynman") {
+        Knowledge.reviewConcept(arena, act.concept, false, () => {
+          Store.markSessionPart("comprehension");
+          interstitial("<b>Concept re-explained.</b> Comparing your explanations across weeks is where understanding becomes visible.");
+        });
+        return;
+      }
+
+      if (act.type === "connection") {
+        const cardBox = c => el("div", { class: "card", style: "text-align:left;max-width:520px;" },
+          el("p", { style: "font-size:12px;color:var(--accent2);font-weight:700;" }, c.deck),
+          el("p", { style: "font-weight:600;color:var(--text);" }, c.front),
+          el("p", { style: "font-size:13px;" }, c.back));
+        const input = el("textarea", { class: "drill-input", style: "width:100%;min-height:90px;", placeholder: "What genuinely connects these two? A shared principle, a contrast, a causal link, an analogy…" });
+        arena.append(
+          el("p", { class: "drill-instruction" }, el("b", null, "Connection challenge."), " Two ideas from different corners of your knowledge. Find a real link — forcing connections is how knowledge becomes a web instead of a pile."),
+          cardBox(act.a), cardBox(act.b), input,
+          el("div", { class: "btn-row" }, el("button", { class: "btn primary", onclick: () => {
+            if (input.value.trim().length < 10) { input.focus(); return; }
+            Store.logComprehension("connection", `${act.a.front} × ${act.b.front} → ${input.value.trim()}`);
+            Store.markSessionPart("comprehension");
+            Coach.checkMilestones();
+            interstitial("<b>Connected.</b> Linked knowledge is retrieved from multiple directions — that link just made both ideas stronger.");
+          } }, "Done")));
+        return;
+      }
+
+      if (act.type === "elaboration") {
+        const c = act.card;
+        const input = el("textarea", { class: "drill-input", style: "width:100%;min-height:90px;", placeholder: "Why is this true? What causes it? What would be different if it weren't?" });
+        arena.append(
+          el("p", { class: "drill-instruction" }, el("b", null, "Elaboration."), " Go beyond the card — explain the why behind it, in your own words."),
+          el("div", { class: "card", style: "text-align:left;max-width:520px;" },
+            el("p", { style: "font-weight:600;color:var(--text);" }, c.front),
+            el("p", { style: "font-size:13px;" }, c.back)),
+          input,
+          el("div", { class: "btn-row" }, el("button", { class: "btn primary", onclick: () => {
+            if (input.value.trim().length < 10) { input.focus(); return; }
+            Store.logComprehension("elaboration", `${c.front} → ${input.value.trim()}`);
+            Store.markSessionPart("comprehension");
+            Coach.checkMilestones();
+            interstitial("<b>Elaborated.</b> Asking 'why' at study time is one of the most reliable comprehension boosters in the literature.");
+          } }, "Done")));
+        return;
+      }
+
+      if (act.type === "curation") {
+        Coach.renderCurationPractice(arena, () => {
+          Store.markSessionPart("comprehension");
+          interstitial("<b>Judgment practiced.</b> Noticing what's worth keeping is a metacognitive skill — this trains the habit, not a magical IQ boost.");
+        });
+        return;
+      }
+
+      // newconcept
+      arena.append(
+        el("p", { class: "drill-instruction", html:
+          `Tonight's act: <b>start a new concept</b> — something from your reading, your AWS course, or your day that you want to truly understand, explained in your own plain words.` }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn primary", onclick: () => Knowledge.addConceptModal() }, "Add a concept"),
+          el("button", { class: "btn", onclick: () => { Store.markSessionPart("comprehension"); interstitial("Skipped tonight — the rotation brings a different act tomorrow."); } }, "Skip tonight")));
+      const check = dInterval(() => {
+        if (!document.querySelector(".modal") && Store.state.concepts.some(c => c.history[0] && c.history[0].date === todayStr())) {
+          clearInterval(check); ActiveTimers.delete(check);
+          Store.markSessionPart("comprehension");
+          interstitial("<b>Concept started.</b> It'll resurface in two days for your first re-explanation.");
+        }
+      }, 600);
+    };
+
+    // --- drill warm-down ---
+    const stepDrill = (d) => {
       const trainer = TRAINER_BY_ID[d.id];
       const arena = header(trainer.name);
       const tip = Coach.tipFor(trainer.id);
@@ -352,60 +506,43 @@ const App = {
       trainer.run(arena, (score, meta, summaryHtml) => {
         clearAllTimers();
         Store.logDrill(trainer.id, score, meta);
-        if (d.solo) { Store.markSessionPart("memory"); Store.markSessionPart("focus"); }
-        else if (d.category === "memory") Store.markSessionPart("memory");
-        else if (d.category === "focus") Store.markSessionPart("focus");
-        stepIdx++;
-        interstitial(summaryHtml, nextDrillLabel(i + 1), () => stepDrill(i + 1));
+        Store.markSessionPart(d.category);
+        interstitial(summaryHtml);
       });
     };
 
-    // --- final step: feynman ---
-    const stepFeynman = () => {
-      const arena = header("Feynman — explain it");
-      const dueC = Store.dueConcepts();
-      if (dueC.length > 0) {
-        Knowledge.reviewConcept(arena, dueC[0], false, () => {
-          Store.markSessionPart("feynman");
-          stepIdx++;
-          finish();
-        });
-      } else if (Store.state.concepts.length === 0) {
-        arena.append(
-          el("p", { class: "drill-instruction", html:
-            `You have no concepts yet. Add your first — something from your AWS studying works perfectly (e.g. <i>"Why does a NAT Gateway exist?"</i>), or anything you want to truly understand.` }),
-          el("div", { class: "btn-row" },
-            el("button", { class: "btn primary", onclick: () => { Knowledge.addConceptModal(); } }, "Add a concept"),
-            el("button", { class: "btn", onclick: () => { Store.markSessionPart("feynman"); stepIdx++; finish(); } }, "Skip today"))
-        );
-        const check = dInterval(() => {
-          if (Store.state.concepts.length > 0 && !document.querySelector(".modal")) {
-            clearInterval(check); ActiveTimers.delete(check);
-            Store.markSessionPart("feynman");
-            stepIdx++;
-            finish();
-          }
-        }, 600);
-      } else {
-        arena.append(
-          el("p", { class: "drill-instruction", html: `No concepts are due for re-explanation today. You can add a new one, or you're done.` }),
-          el("div", { class: "btn-row" },
-            el("button", { class: "btn primary", onclick: () => { Knowledge.addConceptModal(); Store.markSessionPart("feynman"); } }, "Add a new concept"),
-            el("button", { class: "btn", onclick: () => { Store.markSessionPart("feynman"); stepIdx++; finish(); } }, "Finish session"))
-        );
-      }
+    // --- day recall: the bedtime closer ---
+    const stepDayRecall = () => {
+      const arena = header("Day recall");
+      const existing = Store.state.dayRecalls.find(r => r.date === todayStr());
+      const input = el("textarea", { class: "drill-input", style: "width:100%;min-height:130px;", placeholder: "1. …\n2. …\n3. …" });
+      if (existing) input.value = existing.text;
+      arena.append(
+        el("p", { class: "drill-instruction", html:
+          `<b>Replay today.</b> Three specific moments — something you learned, something you noticed, something someone said. Specifics, not summaries ("Omar said the deploy broke at 3pm", not "work stuff").<br><br>This trains episodic memory directly, and doing it nightly changes what you notice during the day — you start living like someone who will be asked about it.` }),
+        input,
+        el("div", { class: "btn-row" }, el("button", { class: "btn primary big", onclick: () => {
+          if (input.value.trim().length < 10) { input.focus(); return; }
+          Store.saveDayRecall(input.value.trim());
+          Store.markSessionPart("dayrecall");
+          Coach.checkMilestones();
+          next();
+        } }, "Saved — end session")));
+      input.focus();
     };
 
     const finish = () => {
       clearAllTimers();
+      Store.earnFreezes();
+      Store.snapshotMetrics();
       const fresh = Coach.checkMilestones();
       root.innerHTML = "";
       const streak = Store.streak();
       root.append(
         el("div", { class: "review-card" },
-          el("div", { style: "font-size:52px;" }, "🏆"),
-          el("div", { class: "front" }, "Session complete"),
-          el("p", { class: "drill-instruction", html: `Streak: <b>${streak} day${streak === 1 ? "" : "s"}</b>. Same time tomorrow — consistency is the entire mechanism.` }),
+          el("div", { style: "font-size:52px;" }, "🌙"),
+          el("div", { class: "front" }, "Session complete — now sleep"),
+          el("p", { class: "drill-instruction", html: `Streak: <b>${streak} day${streak === 1 ? "" : "s"}</b>${Store.state.freezes.available ? ` · ${Store.state.freezes.available} freeze${Store.state.freezes.available > 1 ? "s" : ""} banked` : ""}. Everything you just reviewed consolidates while you're out — sleep is the second half of tonight's work.` }),
           fresh.length ? el("div", { class: "feedback-banner good", html: `🏅 <b>Milestone unlocked:</b> ${fresh.map(m => `${m.name} — ${m.desc}`).join(" · ")}` }) : null,
           el("div", { class: "btn-row" },
             el("button", { class: "btn primary", onclick: () => App.show("stats") }, "See my progress"),
@@ -415,28 +552,48 @@ const App = {
       App.refreshSidebar();
     };
 
-    stepReview();
+    render(steps[0]);
   },
 
   // ================= STATS =================
+  /**
+   * Two deliberately separated sections:
+   *   "Cognitive change" — metrics that plausibly track real improvement
+   *     (retention, interval growth, recall latency, baseline deltas)
+   *   "Consistency" — adherence machinery (streaks, calendar, milestones),
+   *     valuable for behavior, but never presented as cognitive progress.
+   */
   renderStats(root) {
     root.innerHTML = "";
     root.append(
       el("h1", null, "Progress"),
-      el("p", { class: "subtitle" }, "Cognitive improvement, made visible.")
+      el("p", { class: "subtitle" }, "Two different questions, kept honest: is your mind changing, and are you showing up?")
     );
 
-    // headline stats
-    const totalReviews = Store.state.reviewLog.reduce((a, r) => a + r.count, 0);
-    const totalDrills = Object.values(Store.state.drills).reduce((a, arr) => a + arr.length, 0);
-    const daysDone = Object.values(Store.state.sessions).filter(s => s.completed).length;
-    root.append(el("div", { class: "stat-row" },
-      el("div", { class: "stat" }, el("div", { class: "num amber" }, String(Store.streak())), el("div", { class: "lbl" }, "current streak")),
-      el("div", { class: "stat" }, el("div", { class: "num green" }, String(daysDone)), el("div", { class: "lbl" }, "sessions completed")),
-      el("div", { class: "stat" }, el("div", { class: "num blue" }, String(totalReviews)), el("div", { class: "lbl" }, "total card reviews")),
-      el("div", { class: "stat" }, el("div", { class: "num" }, String(totalDrills)), el("div", { class: "lbl" }, "drills run")),
-      el("div", { class: "stat" }, el("div", { class: "num green" }, String(Store.missionsCompleted())), el("div", { class: "lbl" }, "missions done"))
-    ));
+    // ============ COGNITIVE CHANGE ============
+    root.append(el("h2", { style: "color:var(--accent);" }, "Cognitive change"));
+
+    // metric trend charts from daily snapshots
+    const ml = Store.state.metricLog;
+    const metricChart = (title, values, note) => {
+      const clean = values.filter(v => v != null);
+      if (clean.length < 2) return null;
+      const box = el("div", { class: "chart-card" }, el("h3", null, title));
+      const canvas = el("canvas");
+      box.append(canvas, el("p", { style: "font-size:11.5px;color:var(--text-dim);margin-top:6px;" }, note));
+      requestAnimationFrame(() => App.drawLineChart(canvas, clean, false));
+      return box;
+    };
+    const charts = [
+      metricChart("Knowledge survival (avg days between reviews)", ml.map(m => m.avgInterval),
+        "The intervals your cards sustain without being forgotten. Growth here = knowledge lasting longer. This is the single most honest memory metric in the app."),
+      metricChart("Retention rate, trailing 30 days (%)", ml.map(m => m.retention30),
+        "Share of reviews you pass. 85–95% is the sweet spot — higher means the scheduler could push you harder, lower means grade honestly and let cards repeat."),
+      metricChart("Recall speed (median seconds to answer)", ml.map(m => m.medianLatency),
+        "How fast answers surface. Falling latency at stable retention = strengthening recall. Caveat: also varies with tiredness and time of day.")
+    ].filter(Boolean);
+    if (charts.length) charts.forEach(c => root.append(c));
+    else root.append(el("div", { class: "empty-note" }, "Trend charts appear after a few completed sessions — each session records one daily snapshot of retention, interval growth, and recall speed."));
 
     // ---- you vs your baseline ----
     const baseline = Store.state.profile.baseline;
@@ -494,6 +651,24 @@ const App = {
       root.append(grid);
     }
 
+    // ============ CONSISTENCY ============
+    root.append(el("h2", { style: "color:var(--amber);" }, "Consistency"),
+      el("p", { class: "subtitle" }, "Adherence machinery — it keeps you coming back, but showing up is the input, not the improvement. The section above measures the improvement."));
+    const totalReviews = Store.state.reviewLog.reduce((a, r) => a + r.count, 0);
+    const totalDrills = Object.values(Store.state.drills).reduce((a, arr) => a + arr.length, 0);
+    const daysDone = Object.values(Store.state.sessions).filter(s => s.completed).length;
+    root.append(el("div", { class: "stat-row" },
+      el("div", { class: "stat" }, el("div", { class: "num amber" }, String(Store.streak())), el("div", { class: "lbl" }, "current streak")),
+      el("div", { class: "stat" }, el("div", { class: "num blue" }, String(Store.state.freezes.available)), el("div", { class: "lbl" }, "freezes banked")),
+      el("div", { class: "stat" }, el("div", { class: "num green" }, String(daysDone)), el("div", { class: "lbl" }, "sessions completed")),
+      el("div", { class: "stat" }, el("div", { class: "num blue" }, String(totalReviews)), el("div", { class: "lbl" }, "card reviews")),
+      el("div", { class: "stat" }, el("div", { class: "num" }, String(totalDrills)), el("div", { class: "lbl" }, "drills run")),
+      el("div", { class: "stat" }, el("div", { class: "num green" }, String(Store.missionsCompleted())), el("div", { class: "lbl" }, "missions done")),
+      el("div", { class: "stat" }, el("div", { class: "num" }, String(Store.state.captureStats.processed)), el("div", { class: "lbl" }, "captures processed")),
+      el("div", { class: "stat" }, el("div", { class: "num amber" }, String(Store.curationCount())), el("div", { class: "lbl" }, "importance judgments")),
+      el("div", { class: "stat" }, el("div", { class: "num" }, String(Store.state.captureStats.discarded || 0)), el("div", { class: "lbl" }, "conscious discards"))
+    ));
+
     // ---- milestones ----
     root.append(el("h2", null, `Milestones (${Store.state.milestones.length}/${Coach.MILESTONES.length})`));
     const mGrid = el("div", { class: "grid" });
@@ -518,13 +693,15 @@ const App = {
       d.setDate(start.getDate() + i);
       if (d > today) break;
       const ds = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-      const done = Store.state.sessions[ds] && Store.state.sessions[ds].completed;
-      cal.append(el("div", { class: "day" + (done ? " done" : "") + (ds === todayStr() ? " today" : "") }, String(d.getDate())));
+      const s = Store.state.sessions[ds];
+      const cls = "day" + (s && s.completed ? (s.frozen ? " frozen" : " done") : "") + (ds === todayStr() ? " today" : "");
+      cal.append(el("div", { class: cls, title: s && s.frozen ? "covered by a streak freeze" : "" }, String(d.getDate())));
     }
     root.append(cal);
 
     // ---- per-trainer charts ----
-    root.append(el("h2", null, "Trainer trends"));
+    root.append(el("h2", null, "Drill skill curves"),
+      el("p", { class: "subtitle" }, "Honest label: these show you getting better at the drills themselves. That's real skill, but it's not the same as general memory — the Cognitive change section above is where that lives."));
     let anyChart = false;
     for (const t of TRAINERS) {
       const runs = Store.state.drills[t.id] || [];

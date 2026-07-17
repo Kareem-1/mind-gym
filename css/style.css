@@ -267,6 +267,7 @@ input.drill-input:focus, textarea.drill-input:focus { border-color: var(--accent
   font-size: 11px; color: var(--text-dim);
 }
 .calendar .day.done { background: rgba(63,185,80,.3); color: var(--green); font-weight: 700; }
+.calendar .day.frozen { background: rgba(79,142,247,.25); color: var(--accent); font-weight: 700; }
 .calendar .day.today { outline: 2px solid var(--accent); }
 .calendar .day.header { background: none; font-weight: 700; }
 

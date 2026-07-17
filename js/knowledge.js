@@ -162,8 +162,11 @@ const Knowledge = {
       );
       const revealBtn = el("button", { class: "btn primary big", onclick: reveal }, "Show answer");
       const counter = el("p", { class: "subtitle", style: "margin:14px 0 0;text-align:center;" }, `${i + 1} / ${queue.length}`);
+      const shownAt = performance.now();
+      let latencyMs = null;
 
       function reveal() {
+        latencyMs = performance.now() - shownAt; // recall latency: question -> reveal
         revealBtn.remove();
         const p = SRS.preview(card);
         reviewBox.append(
@@ -180,7 +183,7 @@ const Knowledge = {
         return el("button", { class: `btn ${cls}`, onclick: () => {
           Store.markIntroduced(card); // burns one slot of today's new-card quota
           SRS.grade(card, g);
-          Store.logReviewOutcome(card.deck, g); // feeds retention stats
+          Store.logReviewOutcome(card.deck, g, latencyMs); // feeds retention + latency stats
           done++;
           if (g === 0) queue.push(card); // failed cards come back at end of queue
           i++;
@@ -271,6 +274,9 @@ const Knowledge = {
       el("div", { class: "field", id: "nc-newdeck-wrap", style: "display:none;" }, el("label", null, "New deck name"), el("input", { id: "nc-newdeck", placeholder: "e.g. Spanish, Networking, People I met" })),
       el("div", { class: "field" }, el("label", null, "Front (question)"), el("textarea", { id: "nc-front", placeholder: "What is a VPC endpoint?" })),
       el("div", { class: "field" }, el("label", null, "Back (answer)"), el("textarea", { id: "nc-back", placeholder: "Private access to AWS services without touching the internet…" })),
+      editCard ? null : el("div", { class: "field" },
+        el("label", null, Coach.whyKeepPrompt()),
+        el("input", { id: "nc-why", placeholder: "Optional — one sentence (trains curation; skip if in a hurry)" })),
       el("div", { class: "btn-row" },
         el("button", { class: "btn primary", onclick: () => {
           const sel = document.getElementById("nc-deck").value;
@@ -279,7 +285,11 @@ const Knowledge = {
           const back = document.getElementById("nc-back").value.trim();
           if (!deck || !front || !back) return;
           if (editCard) Store.updateCard(editCard.id, deck, front, back);
-          else Store.addCard(deck, front, back);
+          else {
+            Store.addCard(deck, front, back);
+            const why = (document.getElementById("nc-why") || {}).value;
+            Store.logCuration("keep", front, (why && why.trim()) || Coach.whyKeepPrompt(), null);
+          }
           App.closeModal();
           if (onSaved) onSaved(); else App.rerenderActive();
         } }, editCard ? "Save changes" : "Save card"),

@@ -1,5 +1,30 @@
 # Changelog
 
+## v3 — 2026-07-17
+
+Life-processing redesign + metacognitive curation.
+
+### Added
+- **Capture pipeline**: quick capture inbox, paste-and-generate (Gemini free-tier
+  key, grounded quotes + user approval), manual template fallback.
+- **Nightly session v3**: intake → spaced review → rotating comprehension act →
+  optional drill warm-down → day recall (before sleep). Minimal (5 min) /
+  Standard / Deep lengths. Review + day recall carry the streak.
+- **Metacognitive curation** ("what's worth keeping?"): criteria-based coach
+  hints (6-month usefulness, principle vs trivia, connections, actionability),
+  rotating "why keep this?" prompts before saving cards, keep/discard practice
+  with feedback, discard celebrated as skill, curation log + milestones.
+  Honest framing: trains judgment habits — does not raise IQ.
+- **Adherence**: streak freezes (1 per 7 sessions, bank max 3), comeback backlog
+  spread, identity copy, share-target into inbox.
+- **Honest progress split**: Cognitive change (retention, interval growth, recall
+  latency, baseline) vs Consistency (streaks, freezes, milestones, calendar).
+
+### Changed
+- Drills demoted to warm-down (evidence: limited far transfer).
+- Session completion = review + day recall (not all four old parts).
+- Service worker cache bumped to v5; `intake.js` in precache.
+
 ## v2.1 — 2026-07-17
 
 Pacing, listening, and real-world transfer release.

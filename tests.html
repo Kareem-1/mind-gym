@@ -39,6 +39,7 @@
 <script src="js/srs.js"></script>
 <script src="js/trainers.js"></script>
 <script src="js/coach.js"></script>
+<script src="js/intake.js"></script>
 <script src="js/knowledge.js"></script>
 <script src="js/app.js"></script>
 <script>
@@ -116,11 +117,12 @@ document.addEventListener("DOMContentLoaded", () => {
     assert("pacing: quota exhausted", Store.dueCards().every(c => c.intro !== null));
     assert("pacing: deck due counts respect quota", Store.decks().reduce((a, d) => a + d.due, 0) === Store.dueCards().length);
 
-    // ============ sessions & streak ============
+    // ============ sessions & streak (v3 rule: review + dayrecall = complete) ============
     assert("streak starts 0", Store.streak() === 0);
-    Store.markSessionPart("review"); Store.markSessionPart("memory");
-    Store.markSessionPart("focus"); Store.markSessionPart("feynman");
-    assert("session completes after 4 parts", Store.sessionToday().completed === true);
+    Store.markSessionPart("review");
+    assert("review alone doesn't complete", Store.sessionToday().completed === false);
+    Store.markSessionPart("dayrecall");
+    assert("review + dayrecall completes the day", Store.sessionToday().completed === true);
     assert("streak becomes 1", Store.streak() === 1);
 
     // ============ drills log ============
@@ -135,14 +137,19 @@ document.addEventListener("DOMContentLoaded", () => {
     assert("skillRatio computed", Math.abs(Coach.skillRatio("digitspan") - 6.5 / 7) < 0.01);
     for (const len of ["quick", "standard", "deep"]) {
       const plan = Coach.composeSession(len);
-      const expected = { quick: 1, standard: 2, deep: 3 }[len];
+      const expected = { quick: 0, standard: 1, deep: 2 }[len];
       assert(`composer ${len}: ${expected} drill(s)`, plan.drills.length === expected);
       assert(`composer ${len}: valid ids + reasons`, plan.drills.every(d => TRAINER_BY_ID[d.id] && d.reason));
-      assert(`composer ${len}: review cap set`, plan.reviewCap > 0);
+      assert(`composer ${len}: review cap set + dayrecall core`, plan.reviewCap > 0 && plan.dayrecall === true);
     }
+    assert("composer minimal skips intake/comprehension", Coach.composeSession("quick").intake === false && Coach.composeSession("quick").comprehension === false);
+    assert("composer standard includes intake+comprehension", Coach.composeSession("standard").intake === true && Coach.composeSession("standard").comprehension === true);
     // untried drills get priority
     const std = Coach.composeSession("standard");
     assert("composer prioritizes untried", std.drills.every(d => (Store.state.drills[d.id] || []).length === 0));
+    // comprehension act returns a valid type
+    const act = Coach.comprehensionAct();
+    assert("comprehension act valid", ["feynman", "connection", "elaboration", "newconcept"].includes(act.type));
 
     // ============ coach: insights & forecast ============
     const ins = Coach.insights();
@@ -216,6 +223,64 @@ document.addEventListener("DOMContentLoaded", () => {
     Store.export();
     assert("export records backup date", Store.state.lastBackup === todayStr());
 
+    // ============ inbox / capture pipeline ============
+    const item = Store.addInboxItem("  Interesting fact from an article  ");
+    assert("inbox item saved trimmed", Store.state.inbox.length === 1 && item.text === "Interesting fact from an article");
+    assert("capture counter increments", Store.state.captureStats.captured === 1);
+    Store.resolveInboxItem(item.id, true);
+    assert("inbox resolve: processed", Store.state.inbox.length === 0 && Store.state.captureStats.processed === 1);
+    const item2 = Store.addInboxItem("discard me");
+    Store.resolveInboxItem(item2.id, false);
+    assert("inbox resolve: discarded not counted as processed", Store.state.captureStats.processed === 1);
+    assert("inbox resolve: discarded counter", Store.state.captureStats.discarded === 1);
+    assert("Intake module: no key -> manual mode", Intake.hasKey() === false);
+
+    // ============ curation / importance judgment ============
+    assert("importanceHint returns level+html", !!Coach.importanceHint("why does Multi-AZ matter?").level && !!Coach.importanceHint("x").html);
+    assert("noise cue for promo", Coach.importanceHint("promo code expires tonight").level === "likely-noise");
+    assert("principle cue for why", Coach.importanceHint("Why Multi-AZ uses a synchronous standby").level === "likely-keep");
+    assert("whyKeepPrompt rotates", typeof Coach.whyKeepPrompt() === "string" && Coach.whyKeepPrompt().length > 10);
+    assert("curationScenario has prefer", ["keep", "discard"].includes(Coach.curationScenario().prefer));
+    Store.logCuration("practice", "test item", "because", 5);
+    Store.logCuration("discard", "wifi password", "noise", null);
+    assert("curationLog grows", Store.curationCount() >= 2);
+    assert("comprehensionAct can be curation", ["feynman", "connection", "elaboration", "curation", "newconcept"].includes(Coach.comprehensionAct().type));
+
+    // ============ day recall + comprehension log ============
+    Store.saveDayRecall("1. thing one");
+    Store.saveDayRecall("1. thing one\n2. thing two");
+    assert("day recall: one entry per day, overwritten", Store.state.dayRecalls.length === 1 && Store.state.dayRecalls[0].text.includes("thing two"));
+    Store.logComprehension("connection", "A x B -> because");
+    assert("comprehension logged", Store.state.comprehensionLog.length === 1);
+
+    // ============ streak freezes ============
+    // simulate 7 completed sessions -> 1 freeze earned
+    for (let i = 1; i <= 6; i++) Store.state.sessions[addDays(todayStr(), -i - 1)] = { completed: true, parts: {} };
+    Store.earnFreezes();
+    assert("freeze earned after 7 sessions", Store.state.freezes.available === 1);
+    // there's now a 1-day gap at yesterday; a freeze should bridge it on load
+    Store.applyStreakFreezes();
+    const yd = addDays(todayStr(), -1);
+    assert("freeze auto-bridges the gap", Store.state.sessions[yd] && Store.state.sessions[yd].frozen === true && Store.state.freezes.available === 0);
+    assert("streak counts through frozen day", Store.streak() >= 8);
+
+    // ============ comeback: spread backlog ============
+    const spreadTargets = Store.state.cards.filter(c => c.intro).slice(0, 6);
+    spreadTargets.forEach(c => { c.due = addDays(todayStr(), -10); });
+    Store.save();
+    const moved = Store.spreadBacklog(3);
+    assert("spreadBacklog moves all overdue", moved >= 6 && Store.overdueCount() === 0);
+    assert("spread lands within window", spreadTargets.every(c => c.due >= todayStr() && c.due <= addDays(todayStr(), 3)));
+
+    // ============ metric snapshots ============
+    Store.logReviewOutcome("AWS SAA", 2, 3200);
+    Store.snapshotMetrics();
+    Store.snapshotMetrics(); // same-day call must not duplicate
+    assert("metric snapshot once per day", Store.state.metricLog.length === 1);
+    const snap = Store.state.metricLog[0];
+    assert("snapshot has fields", snap.date === todayStr() && typeof snap.avgInterval === "number");
+    assert("latency recorded on outcomes", Store.state.reviewOutcomes.some(o => o.ms === 3200));
+
     // ============ echo recall present ============
     assert("echo recall registered", !!TRAINER_BY_ID.echorecall && MEMORY_TRAINERS.includes("echorecall"));
     assert("echo recall has skill target + tips", SKILL_TARGETS.echorecall > 0 && COACH_TIPS.echorecall.length >= 2);
@@ -236,8 +301,8 @@ document.addEventListener("DOMContentLoaded", () => {
     assert("review logs retention outcome", Store.state.reviewOutcomes.length === outcomesBefore + 1);
 
     // ============ session composer integration ============
-    const plan = Coach.composeSession("quick");
-    assert("quick plan drill is solo", plan.drills[0].solo === true);
+    const minimalPlan = Coach.composeSession("quick");
+    assert("minimal plan is review + dayrecall only", minimalPlan.drills.length === 0 && minimalPlan.reviewCap === 10 && minimalPlan.dayrecall === true);
 
     log(failures === 0 ? "--- ALL TESTS PASSED ---" : `--- ${failures} FAILURE(S) ---`);
   } catch (e) {

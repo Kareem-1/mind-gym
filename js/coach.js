@@ -116,37 +116,206 @@ const Coach = {
   },
 
   /**
-   * Builds today's personalized session plan.
-   * @param {"quick"|"standard"|"deep"} length
-   * @returns {{length, minutes, reviewCap, drills:[{id, category, reason}], feynman:boolean}}
+   * Builds tonight's session plan. v3 structure (in run order):
+   *   intake -> spaced review -> comprehension act -> day recall -> drill(s)
+   * The review + day recall pair is the non-negotiable core (and all that
+   * "minimal" contains); comprehension is where understanding is built; drills
+   * are the optional warm-down — deliberately last and fewest, reflecting the
+   * evidence on their limited transfer.
+   * @param {"quick"|"standard"|"deep"} length  ("quick" = minimal 5-min mode)
    */
   composeSession(length) {
-    const plan = { length, feynman: true, drills: [] };
+    const plan = { length, drills: [], intake: false, comprehension: false, dayrecall: true };
 
     if (length === "quick") {
-      plan.minutes = 10;
-      plan.reviewCap = 8;
-      // one drill only: the weakest across ALL trainers
-      const all = this.pickDrill([...MEMORY_TRAINERS, ...FOCUS_TRAINERS], "memory");
-      plan.drills.push({ ...all, category: MEMORY_TRAINERS.includes(all.id) ? "memory" : "focus", solo: true });
+      plan.minutes = 5;
+      plan.reviewCap = 10;
     } else if (length === "deep") {
       plan.minutes = 30;
       plan.reviewCap = 25;
+      plan.intake = true;
+      plan.comprehension = true;
       const mem = this.pickDrill(MEMORY_TRAINERS, "memory");
       const foc = this.pickDrill(FOCUS_TRAINERS, "focus");
       plan.drills.push({ ...mem, category: "memory" }, { ...foc, category: "focus" });
-      // bonus: weakest remaining drill
-      const remaining = [...MEMORY_TRAINERS, ...FOCUS_TRAINERS].filter(id => id !== mem.id && id !== foc.id);
-      const bonus = this.pickDrill(remaining, "bonus");
-      plan.drills.push({ ...bonus, category: "bonus", reason: "deep-session bonus — " + bonus.reason });
     } else {
       plan.minutes = 20;
       plan.reviewCap = 15;
-      const mem = this.pickDrill(MEMORY_TRAINERS, "memory");
-      const foc = this.pickDrill(FOCUS_TRAINERS, "focus");
-      plan.drills.push({ ...mem, category: "memory" }, { ...foc, category: "focus" });
+      plan.intake = true;
+      plan.comprehension = true;
+      const pick = this.pickDrill([...MEMORY_TRAINERS, ...FOCUS_TRAINERS], "memory");
+      plan.drills.push({ ...pick, category: MEMORY_TRAINERS.includes(pick.id) ? "memory" : "focus" });
     }
     return plan;
+  },
+
+  /**
+   * Chooses tonight's comprehension act — the anti-boredom rotation:
+   *   - a due Feynman concept always wins (spacing matters)
+   *   - otherwise rotates: connection / elaboration / curation / new concept
+   * Falls back gracefully when there isn't enough material yet.
+   * @returns {{type: "feynman"|"connection"|"elaboration"|"curation"|"newconcept", ...payload}}
+   */
+  comprehensionAct() {
+    const due = Store.dueConcepts();
+    if (due.length) return { type: "feynman", concept: due[0] };
+
+    const mature = Store.state.cards.filter(c => c.reps >= 1);
+    const dayIdx = Math.floor(Date.now() / 86400000);
+    const rotation = ["connection", "elaboration", "curation", "newconcept"];
+    let type = rotation[dayIdx % rotation.length];
+
+    if (type === "curation") return { type: "curation" };
+
+    if (type === "connection") {
+      const decks = [...new Set(mature.map(c => c.deck))];
+      if (decks.length >= 2) {
+        const d1 = decks[Math.floor(Math.random() * decks.length)];
+        let d2 = d1;
+        while (d2 === d1) d2 = decks[Math.floor(Math.random() * decks.length)];
+        const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+        return { type: "connection", a: pick(mature.filter(c => c.deck === d1)), b: pick(mature.filter(c => c.deck === d2)) };
+      }
+      type = "elaboration";
+    }
+    if (type === "elaboration") {
+      if (mature.length) return { type: "elaboration", card: mature[Math.floor(Math.random() * mature.length)] };
+      type = "newconcept";
+    }
+    return { type: "newconcept" };
+  },
+
+  // ================= metacognitive curation (what's worth keeping) =================
+
+  /**
+   * Criteria for durable knowledge vs disposable detail.
+   * Honest framing: these train judgment habits — they do not raise IQ.
+   */
+  IMPORTANCE_CRITERIA: [
+    { id: "sixmonths", label: "Useful in 6 months?",
+      keep: "You'll still need this principle, model, or skill later — not just tonight.",
+      drop: "It's only useful for a one-off task or a fleeting headline." },
+    { id: "principle", label: "Principle or disposable detail?",
+      keep: "It's a rule, mental model, or causal 'why' you can reuse elsewhere.",
+      drop: "It's a bare number, name, or trivia with no reusable structure." },
+    { id: "connects", label: "Connects to what you already know?",
+      keep: "It links to a deck, concept, or skill you're already building.",
+      drop: "It's an isolated fact with nowhere to hang in your knowledge web." },
+    { id: "action", label: "Changes what you'd do or how you'd think?",
+      keep: "Knowing it would alter a decision, explanation, or habit.",
+      drop: "Knowing it wouldn't change anything you do or how you reason." },
+    { id: "teach", label: "Could you teach it to someone else?",
+      keep: "It's clear enough that explaining it would deepen your understanding.",
+      drop: "It's fuzzy noise — if you can't state it cleanly, don't encode it yet." }
+  ],
+
+  WHY_KEEP_PROMPTS: [
+    "Why keep this — would it still matter in six months?",
+    "Why keep this — is it a reusable principle, or a one-time detail?",
+    "Why keep this — what existing knowledge does it connect to?",
+    "Why keep this — would it change a decision or how you explain something?",
+    "Why keep this — can you state the idea in one clear sentence you'd teach?",
+    "Why keep this — what's the cost if you forget it vs. the cost of reviewing it forever?"
+  ],
+
+  /** Lightweight practice scenarios: keep vs discard, with a preferred answer + why. */
+  CURATION_SCENARIOS: [
+    { text: "The Wi‑Fi password at a café you visited once.",
+      prefer: "discard", why: "One-time access detail. No six-month value, no principle, no connection to lasting skills." },
+    { text: "Why Multi-AZ RDS uses a synchronous standby for failover (not for read scaling).",
+      prefer: "keep", why: "Reusable AWS mental model — changes how you'd design for availability vs performance." },
+    { text: "A celebrity's birthday from a headline you scrolled past.",
+      prefer: "discard", why: "Trivia without a personal project, decision, or knowledge web to attach to." },
+    { text: "The difference between encoding (getting it in) and retrieval (getting it out) for memory.",
+      prefer: "keep", why: "Core learning principle — useful across every subject you ever study." },
+    { text: "Exact street number of a restaurant you might never return to.",
+      prefer: "discard", why: "Disposable detail; maps already remember it. Prefer the neighborhood pattern if anything." },
+    { text: "Someone said: 'Always ask what would falsify this belief.'",
+      prefer: "keep", why: "A reusable thinking habit — changes how you evaluate claims in any domain." },
+    { text: "Today's temporary promo code that expires tonight.",
+      prefer: "discard", why: "Time-bound noise. Capture it in a notes app for today, not in lifelong spaced review." },
+    { text: "How the Suez Canal shortens Europe–Asia shipping vs going around Africa.",
+      prefer: "keep", why: "Geographic–economic principle that explains news, trade, and Egyptian history connections." }
+  ],
+
+  /** Rotating "why keep this?" prompt shown before saving a card. */
+  whyKeepPrompt() {
+    const n = (Store.state.curationLog || []).length + Store.state.cards.length;
+    return this.WHY_KEEP_PROMPTS[n % this.WHY_KEEP_PROMPTS.length];
+  },
+
+  /**
+   * Heuristic importance coach for a capture or card draft.
+   * Not AI — pattern cues that teach criteria. Returns {level, html}.
+   * level: "likely-keep" | "likely-noise" | "think"
+   */
+  importanceHint(text) {
+    const t = (text || "").toLowerCase();
+    const len = (text || "").trim().length;
+    const principleCue = /\b(why|because|difference|vs\.?|versus|principle|means that|causes|leads to|trade-?off|model|framework|always|never|rule)\b/.test(t);
+    const noiseCue = /\b(password|promo|coupon|today only|expires|wifi|wi-fi|phone number|license plate|gossip)\b/.test(t)
+      || (len < 25 && !principleCue);
+    const connectCue = Store.state.cards.some(c => {
+      const words = t.split(/\W+/).filter(w => w.length > 4);
+      return words.some(w => c.front.toLowerCase().includes(w) || c.back.toLowerCase().includes(w));
+    });
+
+    if (noiseCue && !principleCue) {
+      return { level: "likely-noise", html:
+        `<b>Coach — likely noise.</b> Ask: will this matter in 6 months? Is it a principle or a disposable detail? ` +
+        `One-time passwords, promos, and bare trivia usually belong in a scratch note — not lifelong review. ` +
+        `<i>Discarding is a skill too.</i>` };
+    }
+    if (principleCue || connectCue) {
+      return { level: "likely-keep", html:
+        `<b>Coach — promising keep.</b> ` +
+        (principleCue ? "This looks like a reusable why/how/trade-off — the kind of knowledge that compounds. " : "") +
+        (connectCue ? "It also overlaps words with cards you already have — that connection makes retrieval stronger. " : "") +
+        `Still ask: would forgetting this change how you think or act?` };
+    }
+    return { level: "think", html:
+      `<b>Coach — pause before encoding.</b> Use the criteria: useful in 6 months? Principle vs detail? Connects to something you already know? ` +
+      `If you can't answer "yes" to at least one, let it go. This app trains judgment — it does not make every fact worth remembering.` };
+  },
+
+  /** One random curation practice item. */
+  curationScenario() {
+    return this.CURATION_SCENARIOS[Math.floor(Math.random() * this.CURATION_SCENARIOS.length)];
+  },
+
+  /**
+   * Renders a keep/discard practice round into `container`, then calls onDone().
+   * Used from Capture and from the session comprehension "curation" act.
+   */
+  renderCurationPractice(container, onDone) {
+    const s = this.curationScenario();
+    container.innerHTML = "";
+    container.append(
+      el("p", { class: "drill-instruction" },
+        el("b", null, "Importance judgment."),
+        " Keep only if it's durable knowledge. Discard is the correct answer often — this trains curation, not hoarding."),
+      el("div", { class: "card", style: "text-align:left;max-width:520px;margin:12px auto;" },
+        el("p", { style: "color:var(--text);font-weight:600;line-height:1.5;" }, s.text)),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn primary", onclick: () => judge("keep") }, "Keep — worth reviewing"),
+        el("button", { class: "btn", onclick: () => judge("discard") }, "Discard — not worth lifelong review"))
+    );
+    const judge = (choice) => {
+      const ok = choice === s.prefer;
+      Store.logCuration("practice", s.text, s.why, ok ? 5 : 2);
+      Store.logComprehension("curation", `${choice}: ${s.text}`);
+      container.innerHTML = "";
+      container.append(
+        el("div", { class: `feedback-banner ${ok ? "good" : "info"}`, html:
+          ok
+            ? `<b>Aligned with the criteria.</b> ${s.why}`
+            : `<b>Different call — here's the coach lens.</b> Preferred: <b>${s.prefer}</b>. ${s.why}<br><br>Experts disagree sometimes; the point is practicing the questions, not a perfect score.` }),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn primary", onclick: () => { if (onDone) onDone(ok); } }, "Continue"),
+          el("button", { class: "btn", onclick: () => Coach.renderCurationPractice(container, onDone) }, "Another round"))
+      );
+      Coach.checkMilestones();
+    };
   },
 
   // ================= insights engine =================
@@ -242,6 +411,24 @@ const Coach = {
       else if (pmAvg > amAvg * 1.15) out.push({ kind: "tip", text: `<b>You perform ~${Math.round(100 * (pmAvg / amAvg - 1))}% better in the evening.</b> Your current rhythm suits you — protect that slot.` });
     }
 
+    // 7.5 inbox pile-up — captures are only valuable once processed
+    if (Store.state.inbox.length >= 5) {
+      out.push({ kind: "action", text: `<b>${Store.state.inbox.length} captures are waiting in your inbox.</b> Tonight's session will offer them — knowledge you captured but never processed is knowledge you chose to forget.` });
+    }
+
+    // 7.6 curation skill — teach durable knowledge criteria; praise deliberate discard
+    const curations = Store.state.curationLog || [];
+    const discards = curations.filter(c => c.action === "discard").length;
+    const practice = curations.filter(c => c.action === "practice").length;
+    if (practice < 3 && Store.state.profile.onboarded) {
+      out.push({ kind: "tip", text:
+        `<b>What's worth keeping?</b> Durable knowledge usually: (1) still useful in 6 months, (2) is a principle/why not trivia, (3) connects to something you already know, or (4) would change how you think or act. Trivia with nowhere to hang is noise — discarding it is skill, not failure. Try a judgment round in Capture.` });
+    } else if (discards >= 3 && Store.state.captureStats.processed > 0) {
+      const rate = Math.round(100 * discards / Math.max(1, discards + Store.state.captureStats.processed));
+      out.push({ kind: "praise", text:
+        `<b>You're curating, not hoarding.</b> About ${rate}% of your judged captures were discarded. Exceptional memory is selective — encoding everything dilutes attention. Keep practicing the "why keep this?" question.` });
+    }
+
     // 8. backup nudge (data lives only in this browser — losing it must stay impossible)
     const totalReviews = Store.state.reviewLog.reduce((a, r) => a + r.count, 0);
     const lastBk = Store.state.lastBackup;
@@ -314,7 +501,14 @@ const Coach = {
     { id: "concept5", name: "Deep Thinker", desc: "5 concepts in rotation", test: () => Store.state.concepts.length >= 5 },
     { id: "mission1", name: "Field Agent", desc: "Complete your first real-life mission", test: () => Store.missionsCompleted() >= 1 },
     { id: "mission7", name: "Present & Accounted For", desc: "Complete 7 real-life missions", test: () => Store.missionsCompleted() >= 7 },
-    { id: "mission30", name: "Wide Awake", desc: "Complete 30 real-life missions", test: () => Store.missionsCompleted() >= 30 }
+    { id: "mission30", name: "Wide Awake", desc: "Complete 30 real-life missions", test: () => Store.missionsCompleted() >= 30 },
+    { id: "capture10", name: "Collector", desc: "Capture 10 things from your life", test: () => Store.state.captureStats.captured >= 10 },
+    { id: "process25", name: "Curator", desc: "Turn 25 captures into knowledge", test: () => Store.state.captureStats.processed >= 25 },
+    { id: "recall7", name: "Chronicler", desc: "7 day-recall entries", test: () => Store.state.dayRecalls.length >= 7 },
+    { id: "connect5", name: "Synthesizer", desc: "5 connection/elaboration acts", test: () => Store.state.comprehensionLog.length >= 5 },
+    { id: "curate5", name: "Editor", desc: "5 importance judgments (keep/discard/practice)", test: () => Store.curationCount() >= 5 },
+    { id: "curate20", name: "Taste Maker", desc: "20 importance judgments", test: () => Store.curationCount() >= 20 },
+    { id: "discard5", name: "Selective", desc: "Consciously discard 5 captures", test: () => (Store.state.captureStats.discarded || 0) >= 5 }
   ],
 
   /**

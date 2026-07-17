@@ -87,6 +87,15 @@ list is truncated to `max`). Insights must be pure reads of `Store.state` —
 they run on every dashboard render. Shape: `{kind, text}` where `kind` is
 `action | warn | tip | praise` (controls banner color).
 
+### Extend curation (importance judgment)
+
+Criteria live in `Coach.IMPORTANCE_CRITERIA` / `WHY_KEEP_PROMPTS` /
+`CURATION_SCENARIOS`. Heuristic coaching is `Coach.importanceHint(text)`.
+UI entry points: `Intake.renderWhyKeep`, `Intake.inboxRow`, approval list,
+`Coach.renderCurationPractice`, and the session comprehension act type
+`"curation"`. Log every judgment via `Store.logCuration`. Keep copy honest:
+trains judgment habits, does not claim to raise IQ.
+
 ### Change the spaced-repetition behavior
 
 All scheduling lives in `js/srs.js` (`grade` for cards, `gradeConcept` for

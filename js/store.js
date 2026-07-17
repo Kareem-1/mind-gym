@@ -27,10 +27,17 @@ const Store = {
         baseline: null,        // first assessment scores: {trainerId: score}
         baselineDate: null,
         assessments: [],       // all assessments incl. baseline: [{date, scores:{trainerId: score}}]
-        settings: { sessionLength: "standard", newPerDay: 20 }
+        settings: { sessionLength: "standard", newPerDay: 20, geminiKey: null, geminiModel: "gemini-2.0-flash" }
       },
       milestones: [],   // earned achievements: [{id, date}]
       missions: {},     // real-life presence missions: {"YYYY-MM-DD": {idx, done}}
+      inbox: [],        // captured-but-unprocessed thoughts/snippets: [{id, text, created}]
+      captureStats: { captured: 0, processed: 0, discarded: 0 },
+      dayRecalls: [],   // end-of-day episodic recall entries: [{date, text}]
+      comprehensionLog: [], // connection/elaboration/feynman/curation acts: [{date, type, text}]
+      curationLog: [],  // importance judgments: [{date, action, text, reason, rating}]
+      freezes: { available: 0, earnedFor: 0 }, // streak insurance, earned 1 per 7 sessions (bank max 3)
+      metricLog: [],    // daily cognitive-metric snapshots: [{date, avgInterval, retention30, medianLatency}]
       lastBackup: null, // date of last export (for backup nudges)
       seeded: false,
       nextId: 1
@@ -47,6 +54,7 @@ const Store = {
     }
     this.migrate();
     if (!this.state.seeded) this.seed();
+    this.applyStreakFreezes();
     return this.state;
   },
 
@@ -69,6 +77,13 @@ const Store = {
     if (this.state.profile.settings.newPerDay === undefined) {
       this.state.profile.settings.newPerDay = 20;
     }
+    if (this.state.profile.settings.geminiModel === undefined) {
+      this.state.profile.settings.geminiModel = "gemini-2.0-flash";
+    }
+    if (this.state.captureStats.discarded === undefined) {
+      this.state.captureStats.discarded = 0;
+    }
+    if (!Array.isArray(this.state.curationLog)) this.state.curationLog = [];
     // v2.1: card.intro marks when a card first entered rotation (new-card pacing).
     // Cards that were already reviewed before this field existed count as introduced.
     for (const c of this.state.cards) {
@@ -188,9 +203,10 @@ const Store = {
    * Records a single review grade for retention statistics.
    * @param {string} deck  deck name
    * @param {number} grade 0=Again 1=Hard 2=Good 3=Easy
+   * @param {number} [ms]  recall latency: question shown -> answer revealed
    */
-  logReviewOutcome(deck, grade) {
-    this.state.reviewOutcomes.push({ date: todayStr(), deck, grade });
+  logReviewOutcome(deck, grade, ms) {
+    this.state.reviewOutcomes.push({ date: todayStr(), deck, grade, ms: ms != null ? Math.round(ms) : null });
     // keep the log bounded (~1 year of heavy use)
     if (this.state.reviewOutcomes.length > 20000) this.state.reviewOutcomes.splice(0, 5000);
     this.save();
@@ -246,13 +262,18 @@ const Store = {
 
   // ================= sessions & streak =================
 
-  /** Marks one of the four daily-session parts complete; flips `completed` when all four are. */
+  /**
+   * Marks a daily-session part complete. A day counts as COMPLETED once the
+   * non-negotiable core is done: spaced review + day recall. Comprehension,
+   * intake, and drills enrich the session but never gate the streak — this is
+   * what makes the 5-minute minimal session a legitimate "keep the flame" day.
+   */
   markSessionPart(part) {
     const today = todayStr();
     if (!this.state.sessions[today]) this.state.sessions[today] = { completed: false, parts: {} };
     this.state.sessions[today].parts[part] = true;
     const p = this.state.sessions[today].parts;
-    if (p.review && p.memory && p.focus && p.feynman) this.state.sessions[today].completed = true;
+    if (p.review && p.dayrecall) this.state.sessions[today].completed = true;
     this.save();
   },
 
@@ -287,6 +308,142 @@ const Store = {
       d = addDays(d, -1);
     }
     return n;
+  },
+
+  // ================= inbox (capture pipeline) =================
+
+  /** Saves a raw capture (thought, quote, fact) for later processing. */
+  addInboxItem(text) {
+    const item = { id: this.uid(), text: text.trim(), created: todayStr() };
+    this.state.inbox.push(item);
+    this.state.captureStats.captured++;
+    this.save();
+    return item;
+  },
+
+  /** Removes an inbox item; `processed=true` means it became a card (vs discarded). */
+  resolveInboxItem(id, processed) {
+    this.state.inbox = this.state.inbox.filter(i => i.id !== id);
+    if (processed) this.state.captureStats.processed++;
+    else this.state.captureStats.discarded = (this.state.captureStats.discarded || 0) + 1;
+    this.save();
+  },
+
+  /**
+   * Logs an importance judgment (keep / discard / practice rating).
+   * This is the training signal for metacognitive curation — not vanity.
+   * @param {"keep"|"discard"|"practice"} action
+   * @param {string} text  the material judged
+   * @param {string} [reason]  user's or coach's why
+   * @param {number} [rating]  1–5 importance (practice mode)
+   */
+  logCuration(action, text, reason, rating) {
+    this.state.curationLog.push({
+      date: todayStr(), action, text: String(text).slice(0, 280),
+      reason: reason || null, rating: rating != null ? rating : null
+    });
+    if (this.state.curationLog.length > 2000) this.state.curationLog.splice(0, 500);
+    this.save();
+  },
+
+  curationCount() { return (this.state.curationLog || []).length; },
+
+  // ================= day recall & comprehension log =================
+
+  /** Saves tonight's episodic recall (one entry per day, overwriting). */
+  saveDayRecall(text) {
+    const t = todayStr();
+    const existing = this.state.dayRecalls.find(r => r.date === t);
+    if (existing) existing.text = text; else this.state.dayRecalls.push({ date: t, text });
+    this.save();
+  },
+
+  logComprehension(type, text) {
+    this.state.comprehensionLog.push({ date: todayStr(), type, text });
+    this.save();
+  },
+
+  // ================= streak insurance & comeback =================
+
+  /**
+   * Earns streak freezes: 1 per 7 completed sessions, banked up to 3.
+   * Called after each session finishes.
+   */
+  earnFreezes() {
+    const done = Object.values(this.state.sessions).filter(s => s.completed && !s.frozen).length;
+    const earned = Math.floor(done / 7);
+    if (earned > this.state.freezes.earnedFor) {
+      this.state.freezes.available = Math.min(3, this.state.freezes.available + (earned - this.state.freezes.earnedFor));
+      this.state.freezes.earnedFor = earned;
+      this.save();
+    }
+  },
+
+  /**
+   * Auto-covers a short gap of missed days with banked freezes (run on load).
+   * Only bridges the gap if the bank can cover ALL of it — a partial bridge
+   * wouldn't save the streak anyway. Gaps > 7 days are comeback territory.
+   */
+  applyStreakFreezes() {
+    const anyCompleted = Object.values(this.state.sessions).some(s => s.completed);
+    if (!anyCompleted) return;
+    let d = addDays(todayStr(), -1);
+    const gaps = [];
+    while (!(this.state.sessions[d] && this.state.sessions[d].completed)) {
+      gaps.push(d);
+      d = addDays(d, -1);
+      if (gaps.length > 7) return;
+    }
+    if (gaps.length > 0 && gaps.length <= this.state.freezes.available) {
+      for (const g of gaps) this.state.sessions[g] = { completed: true, frozen: true, parts: {} };
+      this.state.freezes.available -= gaps.length;
+      this.save();
+    }
+  },
+
+  /** Overdue introduced cards (due before today) — the comeback-mode trigger. */
+  overdueCount() {
+    const t = todayStr();
+    return this.state.cards.filter(c => c.intro && c.due < t).length;
+  },
+
+  /**
+   * Comeback mode: spreads the overdue backlog evenly across the next `days`
+   * days instead of presenting a demoralizing wall. Memory cost is minor;
+   * abandonment cost is total.
+   */
+  spreadBacklog(days = 5) {
+    const t = todayStr();
+    const overdue = this.state.cards.filter(c => c.intro && c.due < t);
+    overdue.forEach((c, i) => { c.due = addDays(t, i % days); });
+    this.save();
+    return overdue.length;
+  },
+
+  // ================= cognitive metric snapshots =================
+
+  /**
+   * Records one snapshot per day of the honest cognitive metrics:
+   * - avgInterval: mean scheduling interval of learning cards — "how long
+   *   your knowledge survives without needing a reminder"
+   * - retention30: pass rate over the last 30 days of reviews
+   * - medianLatency: median seconds from seeing a question to revealing the
+   *   answer (recall speed), over the last 50 timed reviews
+   */
+  snapshotMetrics() {
+    const t = todayStr();
+    if (this.state.metricLog.some(m => m.date === t)) return;
+    const learning = this.state.cards.filter(c => c.reps > 0);
+    const avgInterval = learning.length
+      ? Math.round(learning.reduce((a, c) => a + c.interval, 0) / learning.length * 10) / 10 : 0;
+    const cutoff = addDays(t, -30);
+    const recent = this.state.reviewOutcomes.filter(o => o.date >= cutoff);
+    const retention30 = recent.length >= 5
+      ? Math.round(100 * (1 - recent.filter(o => o.grade === 0).length / recent.length)) : null;
+    const timed = this.state.reviewOutcomes.filter(o => o.ms != null).slice(-50).map(o => o.ms).sort((a, b) => a - b);
+    const medianLatency = timed.length >= 5 ? Math.round(timed[Math.floor(timed.length / 2)] / 100) / 10 : null;
+    this.state.metricLog.push({ date: t, avgInterval, retention30, medianLatency });
+    this.save();
   },
 
   // ================= assessments & milestones =================
