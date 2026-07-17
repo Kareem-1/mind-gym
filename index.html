@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Mind Gym — Daily Memory & Focus Training</title>
-<meta name="theme-color" content="#0d1117">
+<meta name="theme-color" content="#0b0e14">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/style.css">
@@ -20,46 +20,56 @@
       </div>
     </div>
     <nav>
-      <button class="nav-btn active" data-view="dashboard">Today</button>
-      <button class="nav-btn" data-view="session">Session</button>
-      <button class="nav-btn" data-view="capture">Capture</button>
-      <button class="nav-btn" data-view="train">Trainers</button>
-      <button class="nav-btn" data-view="learn">Knowledge</button>
-      <button class="nav-btn" data-view="stats">Progress</button>
+      <button class="nav-btn active" data-view="dashboard" data-icon="home"><span class="nav-label">Today</span></button>
+      <button class="nav-btn" data-view="session" data-icon="moon"><span class="nav-label">Session</span></button>
+      <button class="nav-btn" data-view="capture" data-icon="inbox"><span class="nav-label">Capture</span></button>
+      <button class="nav-btn" data-view="library" data-icon="book"><span class="nav-label">Library</span></button>
+      <button class="nav-btn" data-view="stats" data-icon="chart"><span class="nav-label">Progress</span></button>
     </nav>
     <div class="sidebar-footer">
+      <button class="nav-btn" id="settings-nav-btn" data-view="settings" data-icon="settings"><span class="nav-label">Settings</span></button>
       <div id="streak-widget">
-        <span id="streak-flame">●</span>
-        <span id="streak-count">0</span> day streak
+        <span id="streak-count">0</span> <span class="st-lbl">day streak</span>
       </div>
     </div>
   </aside>
 
   <main id="main">
-    <!-- DASHBOARD -->
+    <div id="topbar">
+      <span class="tb-title">Mind Gym</span>
+      <span class="tb-right">
+        <span class="tb-streak"><span id="streak-count-mobile">0</span></span>
+        <button class="tb-gear" id="topbar-gear" aria-label="Settings"></button>
+      </span>
+    </div>
+    <!-- TODAY -->
     <section id="view-dashboard" class="view active"></section>
     <!-- DAILY SESSION -->
     <section id="view-session" class="view"></section>
     <!-- CAPTURE -->
     <section id="view-capture" class="view"></section>
-    <!-- TRAINERS -->
-    <section id="view-train" class="view"></section>
-    <!-- KNOWLEDGE -->
-    <section id="view-learn" class="view"></section>
-    <!-- STATS -->
+    <!-- LIBRARY (Knowledge + Trainers) -->
+    <section id="view-library" class="view"></section>
+    <!-- PROGRESS -->
     <section id="view-stats" class="view"></section>
+    <!-- SETTINGS -->
+    <section id="view-settings" class="view"></section>
   </main>
 </div>
 
+<button id="fab" aria-label="Quick capture"></button>
 <div id="modal-root"></div>
+<div id="toast-root"></div>
 
 <script src="js/data.js"></script>
 <script src="js/store.js"></script>
 <script src="js/srs.js"></script>
 <script src="js/trainers.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/coach.js"></script>
 <script src="js/intake.js"></script>
 <script src="js/knowledge.js"></script>
+<script src="js/settings.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

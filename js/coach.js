@@ -327,19 +327,9 @@ const Coach = {
   insights(max = 4) {
     const out = [];
     const t = todayStr();
-
-    // 1. assessment due
-    if (Store.state.profile.onboarded && Store.assessmentDue()) {
-      out.push({ kind: "action", text: Store.state.profile.baseline
-        ? "<b>Monthly check-in is due.</b> Run an assessment to measure your progress against your baseline objectively."
-        : "<b>Your baseline is missing.</b> Run the assessment so the app can personalize your sessions and measure improvement." });
-    }
-
-    // 2. streak risk (evening, session unfinished)
-    const streak = Store.streak();
-    if (new Date().getHours() >= 19 && !Store.sessionToday().completed && streak >= 2) {
-      out.push({ kind: "warn", text: `<b>Your ${streak}-day streak is on the line.</b> Even a quick 10-minute session tonight keeps it alive.` });
-    }
+    // NOTE: assessment-due, streak-risk, and backup nudges are NOT insights —
+    // they live in the dashboard's single contextual banner slot (App.renderContextBanner)
+    // so the same message never appears twice on one screen.
 
     // 3. review backlog
     const due = Store.dueCards().length;
@@ -437,13 +427,6 @@ const Coach = {
         `<b>You're curating, not hoarding.</b> About ${rate}% of your judged captures were discarded. Exceptional memory is selective — encoding everything dilutes attention. Keep practicing the "why keep this?" question.` });
     }
 
-    // 8. backup nudge (data lives only in this browser — losing it must stay impossible)
-    const totalReviews = Store.state.reviewLog.reduce((a, r) => a + r.count, 0);
-    const lastBk = Store.state.lastBackup;
-    if (totalReviews > 50 && (!lastBk || addDays(lastBk, 14) <= t)) {
-      out.push({ kind: "action", text: `<b>Time for a backup.</b> Your data lives only in this browser — export it from the Knowledge tab (takes 5 seconds, ${lastBk ? "last backup " + lastBk : "you've never backed up"}).` });
-    }
-
     // 9. default encouragement
     if (!out.length) {
       out.push({ kind: "praise", text: "<b>All systems steady.</b> Nothing needs fixing — just show up today. Consistency is the entire mechanism." });
@@ -473,6 +456,24 @@ const Coach = {
       days.push({ date: d, label, count });
     }
     return days;
+  },
+
+  // ================= session interstitials =================
+
+  INTERSTITIAL_LINES: [
+    "nice work", "step banked", "locked in", "good rep", "one deeper",
+    "keep the rhythm", "clean step", "that one counts", "onward", "steady hands",
+    "brick laid", "quietly compounding"
+  ],
+  _usedInterstitials: [],
+
+  /** Rotating interstitial label — never repeats within one session. */
+  interstitialLine() {
+    if (this._usedInterstitials.length >= this.INTERSTITIAL_LINES.length) this._usedInterstitials = [];
+    const avail = this.INTERSTITIAL_LINES.filter(l => !this._usedInterstitials.includes(l));
+    const pick = avail[Math.floor(Math.random() * avail.length)];
+    this._usedInterstitials.push(pick);
+    return pick;
   },
 
   // ================= session-end micro-delight =================
@@ -566,30 +567,55 @@ const Coach = {
   // ================= assessment flow =================
 
   /**
-   * Runs all six trainers back-to-back and stores the result as an assessment
+   * Runs all trainers back-to-back and stores the result as an assessment
    * (the first one becomes the permanent baseline). Renders into `root`.
+   * Per-drill scores persist to profile.assessmentDraft as they complete, so
+   * closing the tab mid-assessment loses at most the current drill. A same-day
+   * draft is resumed; leaving mid-run gets an in-app confirmation, not silence.
    */
   runAssessment(root, onFinish) {
     const order = TRAINERS.slice(); // fixed order: as defined in trainers.js
-    const scores = {};
-    let idx = 0;
     const isBaseline = !Store.state.profile.baseline;
+
+    // resume a same-day draft; stale drafts are discarded (scores go stale fast)
+    let draft = Store.state.profile.assessmentDraft;
+    if (draft && draft.date !== todayStr()) { draft = null; Store.state.profile.assessmentDraft = null; Store.save(); }
+    const scores = draft ? { ...draft.scores } : {};
+    let idx = order.findIndex(tr => scores[tr.id] === undefined);
+    if (idx < 0) idx = order.length;
+
+    const saveDraft = () => {
+      Store.state.profile.assessmentDraft = { date: todayStr(), scores: { ...scores } };
+      Store.save();
+    };
 
     const intro = () => {
       root.innerHTML = "";
+      const doneCount = Object.keys(scores).length;
       root.append(
         el("h1", null, isBaseline ? "Baseline Assessment" : "Monthly Check-in"),
-        el("p", { class: "subtitle" }, isBaseline
+        el("p", { class: "subtitle reading" }, isBaseline
           ? `${order.length} drills, back to back, ~14 minutes. This becomes your permanent baseline — every future improvement is measured against it. Don't warm up, don't retry: we want the honest you.`
           : `${order.length} drills, back to back, ~14 minutes. Results are compared against your baseline and your last check-in.`),
+        doneCount ? el("div", { class: "feedback-banner good reading" }, `${doneCount} of ${order.length} drills already done — resuming where you left off.`) : null,
         el("div", { class: "grid" },
           ...order.map((tr, i) => el("div", { class: "card" },
-            el("h3", null, `${i + 1} · ${tr.name}`),
-            el("p", null, tr.desc)))),
+            el("h3", { class: "row" }, scores[tr.id] !== undefined ? UI.icon("check", "sm") : null, `${i + 1} · ${tr.name}`),
+            el("p", null, scores[tr.id] !== undefined ? "Done" : tr.desc)))),
         el("div", { class: "btn-row" },
-          el("button", { class: "btn primary big", onclick: next }, "Start assessment"),
+          el("button", { class: "btn primary big", onclick: next }, doneCount ? `Resume (${doneCount} of ${order.length} done)` : "Start assessment"),
           el("button", { class: "btn", onclick: () => onFinish(null) }, "Not now"))
       );
+    };
+
+    const quit = () => {
+      UI.confirmSheet({
+        title: "Leave the assessment?",
+        body: `Your ${Object.keys(scores).length} completed drill${Object.keys(scores).length === 1 ? "" : "s"} are saved — you can resume today from the dashboard.`,
+        confirmLabel: "Leave — progress saved",
+        cancelLabel: "Keep going",
+        onConfirm: () => { clearAllTimers(); onFinish(null); }
+      });
     };
 
     const next = () => {
@@ -598,7 +624,9 @@ const Coach = {
       const trainer = order[idx];
       root.innerHTML = "";
       root.append(
-        el("div", { class: "session-step-label" }, `Assessment — drill ${idx + 1} of ${order.length}`),
+        el("div", { class: "session-head" },
+          el("div", { class: "session-step-label" }, `Assessment — drill ${idx + 1} of ${order.length}`),
+          el("button", { class: "icon-btn", title: "Pause assessment", "aria-label": "Pause assessment", onclick: quit }, UI.icon("pause"))),
         el("div", { id: "arena" })
       );
       const arena = root.querySelector("#arena");
@@ -606,6 +634,7 @@ const Coach = {
         clearAllTimers();
         Store.logDrill(trainer.id, score, meta);
         scores[trainer.id] = score;
+        saveDraft();
         idx++;
         next();
       });
@@ -615,6 +644,7 @@ const Coach = {
       const prev = Store.lastAssessment(); // before saving the new one
       const baseline = Store.state.profile.baseline;
       Store.saveAssessment(scores);
+      Store.state.profile.assessmentDraft = null; // draft consumed
       Store.state.profile.onboarded = true;
       Store.save();
       Coach.checkMilestones();

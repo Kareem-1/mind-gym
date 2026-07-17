@@ -1,5 +1,26 @@
 # Changelog
 
+## UX redesign — 2026-07-17
+
+Full implementation of `UX_SPEC.md` (P0 → P1 → P2). See `IMPLEMENTATION_TRAIL.md`
+for per-item notes and deferred flags.
+
+### Added
+- Design system: Inter Variable, color/type/spacing tokens, SVG icons, toasts,
+  confirm sheets, input error states, capture FAB, mobile top bar.
+- Settings screen (session, reminder with honest limits, AI, data, account
+  placeholder, about). Account sync deliberately not built (no backend).
+- 4-screen onboarding with 60s mini-review; baseline demoted to dashboard card.
+- Session pause/resume; assessment draft persistence; last-card grade undo.
+- Deck composition bars, suspend/rename/delete with undo.
+- Skeleton AI generation; interstitial copy rotation; finish moon animation.
+
+### Changed
+- Nav: Today / Session / Capture / Library / Progress (5 tabs). Knowledge +
+  Trainers merged under Library.
+- Today reduced to four zones; settings forms removed from the dashboard.
+- Service worker cache bumped to **v8**.
+
 ## Validation pass — 2026-07-17
 
 Full inventory + fix pass after v3 assembly.

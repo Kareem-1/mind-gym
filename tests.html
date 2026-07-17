@@ -15,34 +15,47 @@
   <aside id="sidebar">
     <div class="logo"><div class="logo-mark">MG</div><div><div class="logo-title">Mind Gym</div><div class="logo-sub">tests</div></div></div>
     <nav>
-      <button class="nav-btn active" data-view="dashboard">Today</button>
-      <button class="nav-btn" data-view="session">Session</button>
-      <button class="nav-btn" data-view="capture">Capture</button>
-      <button class="nav-btn" data-view="train">Trainers</button>
-      <button class="nav-btn" data-view="learn">Knowledge</button>
-      <button class="nav-btn" data-view="stats">Progress</button>
+      <button class="nav-btn active" data-view="dashboard" data-icon="home"><span class="nav-label">Today</span></button>
+      <button class="nav-btn" data-view="session" data-icon="moon"><span class="nav-label">Session</span></button>
+      <button class="nav-btn" data-view="capture" data-icon="inbox"><span class="nav-label">Capture</span></button>
+      <button class="nav-btn" data-view="library" data-icon="book"><span class="nav-label">Library</span></button>
+      <button class="nav-btn" data-view="stats" data-icon="chart"><span class="nav-label">Progress</span></button>
     </nav>
-    <div class="sidebar-footer"><div id="streak-widget"><span id="streak-flame">●</span><span id="streak-count">0</span> day streak</div></div>
+    <div class="sidebar-footer">
+      <button class="nav-btn" id="settings-nav-btn" data-view="settings" data-icon="settings"><span class="nav-label">Settings</span></button>
+      <div id="streak-widget"><span id="streak-count">0</span> <span class="st-lbl">day streak</span></div>
+    </div>
   </aside>
   <main id="main">
+    <div id="topbar">
+      <span class="tb-title">Mind Gym</span>
+      <span class="tb-right">
+        <span class="tb-streak"><span id="streak-count-mobile">0</span></span>
+        <button class="tb-gear" id="topbar-gear" aria-label="Settings"></button>
+      </span>
+    </div>
     <section id="view-dashboard" class="view active"></section>
     <section id="view-session" class="view"></section>
     <section id="view-capture" class="view"></section>
-    <section id="view-train" class="view"></section>
-    <section id="view-learn" class="view"></section>
+    <section id="view-library" class="view"></section>
     <section id="view-stats" class="view"></section>
+    <section id="view-settings" class="view"></section>
   </main>
 </div>
+<button id="fab" aria-label="Quick capture"></button>
 <div id="modal-root"></div>
+<div id="toast-root"></div>
 <pre id="test-results" style="padding:20px;font-size:14px;color:#e6edf3;"></pre>
 
 <script src="js/data.js"></script>
 <script src="js/store.js"></script>
 <script src="js/srs.js"></script>
 <script src="js/trainers.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/coach.js"></script>
 <script src="js/intake.js"></script>
 <script src="js/knowledge.js"></script>
+<script src="js/settings.js"></script>
 <script src="js/app.js"></script>
 <script>
 window.addEventListener("error", e => log("WINDOW-ERROR: " + e.message + " @ " + e.filename + ":" + e.lineno));
@@ -51,7 +64,7 @@ let failures = 0;
 function log(s) { results.push(s); document.getElementById("test-results").textContent = results.join("\n"); }
 function assert(name, cond) { if (!cond) failures++; log((cond ? "PASS" : "FAIL") + " | " + name); }
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   localStorage.removeItem("mindgym_v1"); // clean slate (see warning above)
   try {
     // ============ store & seeding ============
@@ -185,15 +198,29 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // ============ views render ============
     Store.state.profile.onboarded = true; Store.save(); // skip welcome screen
-    for (const v of ["dashboard", "session", "capture", "train", "learn", "stats"]) {
+    for (const v of ["dashboard", "session", "capture", "library", "stats", "settings"]) {
       try { App.show(v); assert("view renders: " + v, document.getElementById("view-" + v).children.length > 0); }
       catch (e) { assert("view renders: " + v + " (" + e.message + ")", false); }
     }
-    // welcome screen renders for non-onboarded users
+    // welcome (4-screen onboarding) renders for non-onboarded users
     Store.state.profile.onboarded = false; Store.save();
     App.show("dashboard");
-    assert("welcome renders for new user", document.getElementById("view-dashboard").textContent.includes("baseline"));
+    assert("welcome renders for new user", /keeps what they learn|Show me/.test(document.getElementById("view-dashboard").textContent));
     Store.state.profile.onboarded = true; Store.save();
+
+    // ============ UI primitives ============
+    assert("UI.toast exists", typeof UI.toast === "function");
+    assert("UI.requireText rejects short input", (() => {
+      const inp = document.createElement("textarea");
+      document.body.appendChild(inp);
+      inp.value = "hi";
+      const ok = UI.requireText(inp, 10, "too short");
+      const hasErr = !!document.querySelector(".field-error");
+      inp.remove();
+      document.querySelectorAll(".field-error").forEach(e => e.remove());
+      return ok === false && hasErr;
+    })());
+    assert("UI.icon returns SVG", UI.icon("flame").tagName.toLowerCase() === "svg");
 
     // ============ trainers boot ============
     for (const t of TRAINERS) {
@@ -301,8 +328,8 @@ document.addEventListener("DOMContentLoaded", () => {
     assert("echo recall has skill target + tips", SKILL_TARGETS.echorecall > 0 && COACH_TIPS.echorecall.length >= 2);
 
     // ============ review flow (grades + retention hookup) ============
-    const root = document.getElementById("view-learn");
-    App.show("learn");
+    App.show("library");
+    const root = document.getElementById("view-library");
     const outcomesBefore = Store.state.reviewOutcomes.length;
     let finished = false;
     Knowledge.startReview(root, null, () => { finished = true; }, 1);
@@ -312,8 +339,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const goodBtn = [...root.querySelectorAll("button")].find(b => b.textContent.startsWith("Good"));
     assert("grade buttons appear", !!goodBtn);
     goodBtn.click();
+    // grade advance is animated (180ms), then last-card undo hold appears
+    await new Promise(r => setTimeout(r, 250));
+    assert("last-card undo offered", [...root.querySelectorAll("button")].some(b => /Undo/.test(b.textContent)));
+    const cont = [...root.querySelectorAll("button")].find(b => b.textContent === "Continue");
+    if (cont) cont.click();
+    else await new Promise(r => setTimeout(r, 3100));
     assert("review completes via callback", finished === true);
     assert("review logs retention outcome", Store.state.reviewOutcomes.length === outcomesBefore + 1);
+    // undo is available mid-queue; last-card undo is offered before finish (see Knowledge.startReview)
 
     // ============ views smoke (capture nav + stats consistency) ============
     App.show("capture");
@@ -323,12 +357,43 @@ document.addEventListener("DOMContentLoaded", () => {
     assert("stats has Cognitive change section", [...document.getElementById("view-stats").querySelectorAll("h2")].some(h => h.textContent === "Cognitive change"));
     Store.state.profile.onboarded = true; Store.save();
     App.show("dashboard");
-    assert("dashboard renders weekly + reminder", document.getElementById("view-dashboard").textContent.includes("This week's commitment") &&
-      document.getElementById("view-dashboard").textContent.includes("Bedtime reminder"));
+    const dashText = document.getElementById("view-dashboard").textContent;
+    assert("dashboard has plan + mission (settings moved off)",
+      /Tonight's session/.test(dashText) && /real-life mission/.test(dashText) &&
+      !/Bedtime reminder/.test(dashText));
+    App.show("settings");
+    assert("settings has honest reminder copy",
+      /pair this with a phone alarm/.test(document.getElementById("view-settings").textContent));
 
-    // ============ session composer integration ============
+    // ============ deck suspend / composition ============
+    assert("deckComposition returns segments", (() => {
+      const c = Store.deckComposition(Store.decks()[0].name);
+      return typeof c.newC === "number" && typeof c.learning === "number" && typeof c.mature === "number";
+    })());
+    const suspendName = Store.decks()[0].name;
+    Store.suspendDeck(suspendName);
+    assert("suspendDeck marks deck", Store.isDeckSuspended(suspendName));
+    Store.resumeDeck(suspendName);
+    assert("resumeDeck clears suspend", !Store.isDeckSuspended(suspendName));
+
+    // ============ session composer + pause helpers ============
     const minimalPlan = Coach.composeSession("quick");
     assert("minimal plan is review + dayrecall only", minimalPlan.drills.length === 0 && minimalPlan.reviewCap === 10 && minimalPlan.dayrecall === true);
+    assert("composeSteps marks done parts", (() => {
+      Store.markSessionPart("review");
+      const steps = App.composeSteps(minimalPlan);
+      return steps.find(s => s.kind === "review").done === true;
+    })());
+    assert("interstitial lines rotate", typeof Coach.interstitialLine === "function" && Coach.interstitialLine().length > 0);
+
+    // ============ assessment draft persistence ============
+    Store.state.profile.assessmentDraft = { date: todayStr(), scores: { digitspan: 5 } };
+    Store.save();
+    assert("assessmentDraft survives save/load", (() => {
+      Store.load();
+      return Store.state.profile.assessmentDraft && Store.state.profile.assessmentDraft.scores.digitspan === 5;
+    })());
+    Store.state.profile.assessmentDraft = null; Store.save();
 
     log(failures === 0 ? "--- ALL TESTS PASSED ---" : `--- ${failures} FAILURE(S) ---`);
   } catch (e) {

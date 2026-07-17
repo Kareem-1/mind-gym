@@ -88,95 +88,104 @@ ${sourceText.slice(0, 12000)}`;
     root.innerHTML = "";
     root.append(
       el("h1", null, "Capture"),
-      el("p", { class: "subtitle" }, "Capture freely — then curate. Encoding everything is not memory; noticing what's worth keeping is the skill.")
+      el("p", { class: "subtitle reading" }, "Capture freely — then curate. Encoding everything is not memory; noticing what's worth keeping is the skill.")
     );
 
-    // ---- criteria reminder ----
-    root.append(el("div", { class: "feedback-banner info", style: "font-weight:500;", html:
-      `<b>Worth keeping?</b> Useful in 6 months · principle/why (not trivia) · connects to something you know · would change how you think or act. ` +
-      `Discarding noise is progress. This trains judgment — it does not raise IQ.` }));
+    // ---- criteria: full banner for the first 3 visits, then a collapsed chip ----
+    const seen = Store.state.profile.settings.captureCoachSeen || 0;
+    const criteriaHtml =
+      `<b>Worth keeping?</b> Useful in 6 months · principle/why (not trivia) · connects to something you know · would change how you think or act. Discarding noise is progress.`;
+    if (seen < 3) {
+      root.append(el("div", { class: "feedback-banner info reading", html: criteriaHtml }));
+      Store.state.profile.settings.captureCoachSeen = seen + 1;
+      Store.save();
+    } else {
+      const expanded = el("div", { class: "feedback-banner info reading", style: "display:none;", html: criteriaHtml });
+      const chip = el("button", { class: "info-chip", onclick: () => {
+        expanded.style.display = expanded.style.display === "none" ? "block" : "none";
+      } }, UI.icon("info", "sm"), "Worth keeping?");
+      root.append(chip, expanded);
+    }
 
     // ---- quick capture ----
-    const qc = el("textarea", { class: "drill-input", style: "width:100%;text-align:left;min-height:64px;font-size:15px;", placeholder: "A fact, a thought, something someone said, a sentence from an article…" });
+    const qc = el("textarea", { class: "drill-input", style: "width:100%;min-height:64px;", placeholder: "A fact, a thought, something someone said, a sentence from an article…" });
     const saveBtn = el("button", { class: "btn primary", onclick: () => {
-      if (!qc.value.trim()) return;
+      if (!UI.requireText(qc, 1, "Write something first — even three words.")) return;
       Store.addInboxItem(qc.value);
       qc.value = "";
       Coach.checkMilestones();
+      UI.toast("Captured — process it tonight or below.", { kind: "good" });
       Intake.renderCaptureView(root);
     } }, "Capture it");
-    root.append(el("div", { class: "card", style: "margin-bottom:20px;" },
+    root.append(el("div", { class: "card reading mb-20" },
       el("h3", null, "Quick capture"),
-      el("p", { style: "font-size:13px;color:var(--text-dim);margin-bottom:8px;" }, "Capture first, judge later — low friction. Importance coaching happens when you process."),
+      el("p", { class: "t-sub mb-8" }, "Capture first, judge later — low friction. Importance coaching happens when you process."),
       qc,
       el("div", { class: "btn-row" }, saveBtn)));
-
-    // ---- importance practice ----
-    root.append(el("h2", null, "Practice: what's worth keeping?"));
-    const practiceBox = el("div", { class: "card", style: "margin-bottom:20px;" });
-    practiceBox.append(
-      el("p", { style: "font-size:14px;line-height:1.55;margin-bottom:10px;" },
-        "A short keep/discard round with coach feedback. Builds the habit of asking why before you encode."),
-      el("button", { class: "btn", onclick: () => {
-        Coach.renderCurationPractice(practiceBox, () => Intake.renderCaptureView(root));
-      } }, "Start a judgment round"));
-    root.append(practiceBox);
 
     // ---- inbox ----
     const inbox = Store.state.inbox;
     root.append(el("h2", null, `Inbox (${inbox.length})`));
     if (!inbox.length) {
-      root.append(el("div", { class: "empty-note" }, "Empty — good. Everything you capture lands here until you turn it into a card or consciously let it go."));
+      root.append(el("div", { class: "empty-note reading" }, "Empty — good. Everything you capture lands here until you turn it into a card or consciously let it go."));
     } else {
       for (const item of inbox) root.append(Intake.inboxRow(item, () => Intake.renderCaptureView(root)));
     }
 
     // ---- paste & generate ----
     root.append(el("h2", null, "Paste & generate"));
-    const src = el("textarea", { class: "drill-input", style: "width:100%;text-align:left;min-height:140px;font-size:14px;", placeholder: "Paste an article, your notes, a chapter summary — anything you want to retain. Cards are generated FROM this text only, each backed by a quote, and nothing is saved until you approve it." });
+    const src = el("textarea", { class: "drill-input", style: "width:100%;min-height:140px;", placeholder: "Paste an article, your notes, a chapter summary — anything you want to retain. Cards are generated FROM this text only, each backed by a quote, and nothing is saved until you approve it." });
     const deckSel = Intake.deckSelect("gen-deck");
-    const genBtn = el("button", { class: "btn primary" }, Intake.hasKey() ? "Generate cards" : "Create cards manually");
-    const out = el("div", { style: "margin-top:14px;" });
+    const genBtn = el("button", { class: "btn primary" },
+      Intake.hasKey() ? "Generate cards" : "Create cards manually");
+    const setupLink = Intake.hasKey() ? null :
+      el("button", { class: "btn link", onclick: () => App.show("settings") }, "Generate with AI instead — set up (2 min)");
+    const out = el("div", { class: "mt-16" });
     genBtn.addEventListener("click", async () => {
-      const text = src.value.trim();
-      if (text.length < 40) { out.innerHTML = ""; out.append(el("div", { class: "feedback-banner bad" }, "Paste a bit more text first (a paragraph at least).")); return; }
       out.innerHTML = "";
+      if (!UI.requireText(src, 40, "Paste a bit more text first — at least a paragraph.")) return;
+      const text = src.value.trim();
       if (!Intake.hasKey()) return Intake.renderTemplateMode(out, text, deckSel.value);
-      genBtn.disabled = true; genBtn.textContent = "Generating…";
+      // skeleton loading: shimmer placeholders + staged status line
+      genBtn.classList.add("loading");
+      const status = el("p", { class: "t-sub t-dim mb-8" }, "Reading your text…");
+      out.append(status, UI.skeletons(3));
+      const stage = dTimeout(() => { status.textContent = "Writing questions…"; }, 2500);
       try {
         const cards = await Intake.generateCards(text);
+        out.innerHTML = "";
         if (!cards.length) out.append(el("div", { class: "feedback-banner bad" }, "No cards could be generated from that text."));
         else Intake.renderApprovalList(out, cards, deckSel.value);
       } catch (e) {
+        out.innerHTML = "";
         out.append(el("div", { class: "feedback-banner bad" }, e.message));
       }
-      genBtn.disabled = false; genBtn.textContent = "Generate cards";
+      clearTimeout(stage); ActiveTimers.delete(stage);
+      genBtn.classList.remove("loading");
     });
-    root.append(el("div", { class: "card" },
+    root.append(el("div", { class: "card reading" },
       src,
-      el("div", { class: "btn-row", style: "align-items:center;" },
-        el("span", { style: "font-size:13px;color:var(--text-dim);" }, "Into deck: "), deckSel, genBtn),
+      el("div", { class: "btn-row" },
+        el("span", { class: "t-sub t-dim" }, "Into deck: "), deckSel, genBtn, setupLink),
       out));
 
-    // ---- AI settings ----
-    root.append(el("h2", null, "AI settings"));
-    const keyInput = el("input", { class: "drill-input", type: "password", style: "width:100%;text-align:left;font-size:13px;", placeholder: "Paste your Gemini API key…", value: Store.state.profile.settings.geminiKey || "" });
-    const modelInput = el("input", { class: "drill-input", style: "width:100%;text-align:left;font-size:13px;margin-top:8px;", value: Store.state.profile.settings.geminiModel || "gemini-2.0-flash" });
-    root.append(el("div", { class: "card" },
-      el("p", { html: `Card generation uses Google's <b>Gemini free tier</b> — your own free key, stored only on this device, calls go straight from here to Google. Get one in ~2 minutes at <a href="https://aistudio.google.com/apikey" target="_blank" style="color:var(--accent)">aistudio.google.com/apikey</a> (sign in → Create API key). No key = manual template mode, everything still works.` }),
-      keyInput,
-      el("p", { style: "font-size:12px;margin-top:10px;" }, "Model (change if Google retires this one):"),
-      modelInput,
-      el("div", { class: "btn-row" }, el("button", { class: "btn", onclick: () => {
-        Store.state.profile.settings.geminiKey = keyInput.value.trim() || null;
-        Store.state.profile.settings.geminiModel = modelInput.value.trim() || "gemini-2.0-flash";
-        Store.save();
-        Intake.renderCaptureView(root);
-      } }, "Save settings"))));
+    // ---- importance practice (last: it's practice, not pipeline) ----
+    root.append(el("h2", null, "Practice: what's worth keeping?"));
+    const practiceBox = el("div", { class: "card reading mb-20" });
+    practiceBox.append(
+      el("p", { class: "t-sub mb-8", style: "line-height:1.55;" },
+        "A short keep/discard round with coach feedback. Builds the habit of asking why before you encode."),
+      el("button", { class: "btn", onclick: () => {
+        Coach.renderCurationPractice(practiceBox, () => Intake.renderCaptureView(root));
+      } }, "Start a judgment round"));
+    root.append(practiceBox);
   },
 
   /**
    * Shared "why keep this?" step before a card enters the deck.
+   * Progressive disclosure (UX_SPEC F5): default is two buttons + coach hint;
+   * the reason textarea is collapsed behind an "add a reason" link. The full
+   * required-reflection version lives only in curation practice.
    * @param {HTMLElement} host  element to render into
    * @param {{front, back, deck, sourceText?}} draft
    * @param {function} onSaved  called after save
@@ -185,77 +194,90 @@ ${sourceText.slice(0, 12000)}`;
   renderWhyKeep(host, draft, onSaved, onCancel) {
     const hint = Coach.importanceHint((draft.front || "") + " " + (draft.back || "") + " " + (draft.sourceText || ""));
     const prompt = Coach.whyKeepPrompt();
-    const reason = el("textarea", { class: "drill-input", style: "width:100%;text-align:left;min-height:56px;font-size:14px;", placeholder: "One sentence — why this deserves lifelong review (or leave blank and skip)…" });
+    const reason = el("textarea", { class: "drill-input", style: "width:100%;min-height:56px;display:none;", placeholder: "One sentence — why this deserves lifelong review…" });
+    const reasonLink = el("button", { class: "btn link", onclick: () => {
+      reason.style.display = "block";
+      reasonLink.remove();
+      reason.focus();
+    } }, "add a reason (optional)");
     host.innerHTML = "";
     host.append(
-      el("div", { class: `feedback-banner ${hint.level === "likely-noise" ? "bad" : hint.level === "likely-keep" ? "good" : "info"}`, style: "font-weight:500;", html: hint.html }),
-      el("p", { style: "font-weight:600;margin:10px 0 6px;color:var(--text);" }, prompt),
-      el("div", { class: "card", style: "text-align:left;margin-bottom:8px;" },
-        el("p", { style: "font-weight:600;" }, draft.front),
-        el("p", { style: "font-size:13px;color:var(--text-dim);" }, draft.back)),
-      reason,
+      el("div", { class: `feedback-banner ${hint.level === "likely-noise" ? "bad" : hint.level === "likely-keep" ? "good" : "info"}`, html: hint.html }),
+      el("p", { class: "t-strong t-hi", style: "margin:10px 0 6px;" }, prompt),
+      el("div", { class: "card compact left mb-8" },
+        el("p", { class: "t-strong t-hi" }, draft.front),
+        el("p", { class: "t-sub" }, draft.back)),
+      reason, reasonLink,
       el("div", { class: "btn-row" },
         el("button", { class: "btn primary", onclick: () => {
           Store.addCard(draft.deck, draft.front, draft.back);
           Store.logCuration("keep", draft.front, reason.value.trim() || prompt, null);
           Coach.checkMilestones();
           onSaved();
-        } }, "Keep & schedule"),
-        el("button", { class: "btn danger", onclick: () => {
+        } }, "Keep"),
+        el("button", { class: "btn", onclick: () => {
           Store.logCuration("discard", draft.front || draft.sourceText || "", reason.value.trim() || "consciously discarded at why-keep step", null);
           Coach.checkMilestones();
           onCancel(true); // discarded
-        } }, "Discard — not worth it"),
-        el("button", { class: "btn", onclick: () => onCancel(false) }, "Back"))
+        } }, "Not worth it"),
+        el("button", { class: "btn link", onclick: () => onCancel(false) }, "Back"))
     );
   },
 
   /** One inbox item with process/discard controls + importance coaching. */
   inboxRow(item, onChange) {
     const row = el("div", { class: "card-list-item" });
-    const body = el("div", { style: "flex:1;" },
+    const body = el("div", { class: "flex1" },
       el("div", { class: "q", style: "font-weight:500;" }, item.text),
       el("div", { class: "a" }, `captured ${item.created}`));
 
     const makeCard = () => {
       row.innerHTML = "";
       const hint = Coach.importanceHint(item.text);
-      const front = el("input", { class: "drill-input", style: "width:100%;text-align:left;font-size:14px;", placeholder: "Turn it into a question…" });
-      const back = el("textarea", { class: "drill-input", style: "width:100%;text-align:left;font-size:14px;min-height:60px;margin-top:6px;" });
+      const front = el("input", { class: "drill-input left", style: "width:100%;", placeholder: "Turn it into a question…" });
+      const back = el("textarea", { class: "drill-input", style: "width:100%;min-height:60px;margin-top:8px;" });
       back.value = item.text;
       const deckSel = Intake.deckSelect();
-      const editor = el("div", { style: "flex:1;" });
+      const editor = el("div", { class: "flex1" });
       editor.append(
-        el("div", { class: `feedback-banner ${hint.level === "likely-noise" ? "bad" : hint.level === "likely-keep" ? "good" : "info"}`, style: "font-weight:500;margin-bottom:8px;", html: hint.html }),
+        el("div", { class: `feedback-banner ${hint.level === "likely-noise" ? "bad" : hint.level === "likely-keep" ? "good" : "info"}`, style: "margin-bottom:8px;", html: hint.html }),
         front, back,
-        el("div", { class: "btn-row", style: "align-items:center;" },
-          el("span", { style: "font-size:12px;color:var(--text-dim);" }, "Deck: "), deckSel,
+        el("div", { class: "btn-row" },
+          el("span", { class: "t-cap t-dim" }, "Deck: "), deckSel,
           el("button", { class: "btn small primary", onclick: () => {
-            if (!front.value.trim() || !back.value.trim()) return;
+            if (!UI.requireText(front, 1, "Phrase it as a question — questions are what get reviewed.")) return;
+            if (!UI.requireText(back, 1, "The answer can't be empty.")) return;
             Intake.renderWhyKeep(editor, {
               front: front.value.trim(), back: back.value.trim(), deck: deckSel.value, sourceText: item.text
             }, () => {
               Store.resolveInboxItem(item.id, true);
+              UI.toast("Card saved and scheduled.", { kind: "good" });
               onChange();
             }, (discarded) => {
               if (discarded) { Store.resolveInboxItem(item.id, false); onChange(); }
               else makeCard();
             });
-          } }, "Next: why keep?"),
+          } }, "Make the card"),
           el("button", { class: "btn small", onclick: onChange }, "Cancel")));
       row.append(editor);
       front.focus();
     };
 
     row.append(body,
-      el("div", { style: "display:flex;gap:4px;flex-shrink:0;" },
-        el("button", { class: "btn small", onclick: makeCard }, "→ Card"),
-        el("button", { class: "icon-btn", title: "Discard — not worth lifelong review", onclick: () => {
+      el("div", { class: "row", style: "gap:4px;flex-shrink:0;" },
+        el("button", { class: "btn small", onclick: makeCard }, "Make card"),
+        el("button", { class: "icon-btn danger-hover", title: "Discard — not worth lifelong review", onclick: () => {
           Store.logCuration("discard", item.text, "discarded from inbox", null);
           Store.resolveInboxItem(item.id, false);
           Coach.checkMilestones();
           onChange();
-        } }, "✕")));
+          UI.undoToast("Discarded — judgment practiced.", () => {
+            Store.state.inbox.push(item);
+            Store.state.captureStats.discarded = Math.max(0, (Store.state.captureStats.discarded || 0) - 1);
+            Store.save();
+            onChange();
+          });
+        } }, UI.icon("x", "sm"))));
     return row;
   },
 
@@ -270,21 +292,22 @@ ${sourceText.slice(0, 12000)}`;
       check.checked = true;
       const hint = Coach.importanceHint(c.q + " " + c.a);
       if (hint.level === "likely-noise") check.checked = false;
-      const q = el("input", { class: "drill-input", style: "width:100%;text-align:left;font-size:14px;font-weight:600;" });
+      const q = el("input", { class: "drill-input left t-strong", style: "width:100%;" });
       q.value = c.q;
-      const a = el("textarea", { class: "drill-input", style: "width:100%;text-align:left;font-size:13.5px;min-height:48px;margin-top:4px;" });
+      const a = el("textarea", { class: "drill-input", style: "width:100%;min-height:48px;margin-top:4px;" });
       a.value = c.a;
       const box = el("div", { class: "card-list-item", style: "align-items:flex-start;flex-direction:column;gap:6px;" },
         el("div", { style: "display:flex;gap:10px;width:100%;align-items:flex-start;" },
           el("div", { style: "padding-top:8px;" }, check),
-          el("div", { style: "flex:1;" }, q, a,
+          el("div", { class: "flex1" }, q, a,
             c.quote ? el("div", { class: "a", style: "margin-top:6px;font-style:italic;" }, `source: “${c.quote}”`) : null)),
-        el("div", { class: `feedback-banner ${hint.level === "likely-noise" ? "bad" : hint.level === "likely-keep" ? "good" : "info"}`, style: "font-weight:500;width:100%;margin:0;", html: hint.html }));
+        el("div", { class: `feedback-banner ${hint.level === "likely-noise" ? "bad" : hint.level === "likely-keep" ? "good" : "info"}`, style: "width:100%;margin:0;", html: hint.html }));
       return { check, q, a, box, hint };
     });
     rows.forEach(r => container.append(r.box));
 
-    const whyHost = el("div", { style: "margin-top:12px;" });
+    // batch approve: reason optional behind a link (progressive disclosure)
+    const whyHost = el("div", { class: "mt-12" });
     container.append(whyHost);
     container.append(el("div", { class: "btn-row" },
       el("button", { class: "btn primary", onclick: () => {
@@ -294,14 +317,14 @@ ${sourceText.slice(0, 12000)}`;
           whyHost.append(el("div", { class: "feedback-banner info" }, "Nothing selected — that's fine if none were worth lifelong review."));
           return;
         }
-        // Batch approve with one shared why-keep prompt
         const prompt = Coach.whyKeepPrompt();
-        const reason = el("textarea", { class: "drill-input", style: "width:100%;text-align:left;min-height:56px;", placeholder: "Optional: why these deserve review…" });
+        const reason = el("textarea", { class: "drill-input", style: "width:100%;min-height:56px;display:none;", placeholder: "Why these deserve review…" });
+        const reasonLink = el("button", { class: "btn link", onclick: () => { reason.style.display = "block"; reasonLink.remove(); reason.focus(); } }, "add a reason (optional)");
         whyHost.innerHTML = "";
         whyHost.append(
-          el("p", { style: "font-weight:600;margin-bottom:6px;" }, prompt),
+          el("p", { class: "t-strong t-hi mb-4" }, prompt),
           el("p", { class: "subtitle" }, `Approving ${selected.length} card(s). Unchecked items stay out of your memory system.`),
-          reason,
+          reason, reasonLink,
           el("div", { class: "btn-row" },
             el("button", { class: "btn primary", onclick: () => {
               let added = 0;
@@ -319,6 +342,7 @@ ${sourceText.slice(0, 12000)}`;
               container.innerHTML = "";
               container.append(el("div", { class: "feedback-banner good" },
                 `${added} cards approved and scheduled. ${rows.length - added} left out — curation is the point.`));
+              UI.toast(`${added} cards scheduled.`, { kind: "good" });
             } }, "Approve selected"),
             el("button", { class: "btn", onclick: () => { whyHost.innerHTML = ""; } }, "Cancel"))
         );
@@ -332,13 +356,14 @@ ${sourceText.slice(0, 12000)}`;
       el("div", { class: "feedback-banner info", html: `<b>Manual mode</b> (no AI key set). Your text is below — write 3–5 questions against it. Prefer why/how over trivia. Good template: <i>"Why does X happen?"</i>, <i>"What is the difference between X and Y?"</i>, <i>"What follows from X?"</i>` }),
       el("div", { class: "concept-history", style: "max-height:180px;overflow-y:auto;margin-bottom:10px;" }, text));
     const addRow = () => {
-      const q = el("input", { class: "drill-input", style: "width:100%;text-align:left;font-size:14px;", placeholder: "Question…" });
-      const a = el("textarea", { class: "drill-input", style: "width:100%;text-align:left;font-size:13.5px;min-height:44px;margin-top:4px;", placeholder: "Answer (copy from the text)…" });
-      const host = el("div", { style: "flex:1;" });
+      const q = el("input", { class: "drill-input left", style: "width:100%;", placeholder: "Question…" });
+      const a = el("textarea", { class: "drill-input", style: "width:100%;min-height:44px;margin-top:4px;", placeholder: "Answer (copy from the text)…" });
+      const host = el("div", { class: "flex1" });
       const row = el("div", { class: "card-list-item" }, host);
       host.append(q, a,
         el("div", { class: "btn-row" }, el("button", { class: "btn small primary", onclick: () => {
-          if (!q.value.trim() || !a.value.trim()) return;
+          if (!UI.requireText(q, 1, "Write the question first.")) return;
+          if (!UI.requireText(a, 1, "Copy the answer from the text.")) return;
           Intake.renderWhyKeep(host, {
             front: q.value.trim(), back: a.value.trim(), deck, sourceText: text
           }, () => {
@@ -349,7 +374,7 @@ ${sourceText.slice(0, 12000)}`;
             if (discarded) row.replaceWith(el("div", { class: "feedback-banner info" }, "Discarded — judgment practiced."));
             else addRow();
           });
-        } }, "Next: why keep?")));
+        } }, "Save this card")));
       container.append(row);
     };
     addRow();
@@ -358,7 +383,7 @@ ${sourceText.slice(0, 12000)}`;
 
   /** Deck dropdown used across the capture flows. */
   deckSelect(id) {
-    const s = el("select", { style: "background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:8px 10px;font-size:13px;" });
+    const s = el("select", { class: "select" });
     if (id) s.id = id;
     const names = Store.decks().map(d => d.name);
     if (!names.includes("My Cards")) names.push("My Cards");

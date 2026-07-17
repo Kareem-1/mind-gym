@@ -23,10 +23,11 @@ const Store = {
       reviewLog: [],    // daily card-review counts: [{date, count}]
       reviewOutcomes: [],// individual grades for retention stats: [{date, deck, grade}]
       profile: {        // personalization data
-        onboarded: false,      // has seen the welcome / baseline explanation
+        onboarded: false,      // finished the welcome flow
         baseline: null,        // first assessment scores: {trainerId: score}
         baselineDate: null,
         assessments: [],       // all assessments incl. baseline: [{date, scores:{trainerId: score}}]
+        assessmentDraft: null, // partial assessment progress: {date, scores:{trainerId: score}}
         settings: {
           sessionLength: "standard",
           newPerDay: 20,
@@ -35,9 +36,13 @@ const Store = {
           remindEnabled: false,
           remindAt: "22:00",
           remindLastFired: null,
-          weeklyGoal: 5
+          weeklyGoal: 5,
+          trainerIntroSeen: {},  // {trainerId: true} — collapse instructions on repeat runs
+          captureCoachSeen: 0    // times the capture criteria banner was shown (collapses after 3)
         }
       },
+      suspendedDecks: [], // deck names removed from scheduling (cards kept)
+      recentMilestone: null, // {names: [..], date} — 24h hero chip
       milestones: [],   // earned achievements: [{id, date}]
       missions: {},     // real-life presence missions: {"YYYY-MM-DD": {idx, done}}
       inbox: [],        // captured-but-unprocessed thoughts/snippets: [{id, text, created}]
@@ -101,6 +106,16 @@ const Store = {
     if (this.state.profile.settings.weeklyGoal === undefined) {
       this.state.profile.settings.weeklyGoal = 5;
     }
+    if (this.state.profile.settings.trainerIntroSeen === undefined) {
+      this.state.profile.settings.trainerIntroSeen = {};
+    }
+    if (this.state.profile.settings.captureCoachSeen === undefined) {
+      this.state.profile.settings.captureCoachSeen = 0;
+    }
+    if (this.state.profile.assessmentDraft === undefined) {
+      this.state.profile.assessmentDraft = null;
+    }
+    if (!Array.isArray(this.state.suspendedDecks)) this.state.suspendedDecks = [];
     if (this.state.captureStats.discarded === undefined) {
       this.state.captureStats.discarded = 0;
     }
@@ -156,6 +171,59 @@ const Store = {
     this.save();
   },
 
+  /** Re-inserts previously removed card objects (undo for deletes). */
+  restoreCards(cards) {
+    this.state.cards.push(...cards);
+    this.save();
+  },
+
+  /** Removes the most recent review outcome (undo-grade support). */
+  popReviewOutcome() {
+    this.state.reviewOutcomes.pop();
+    this.save();
+  },
+
+  // ================= deck management =================
+
+  isDeckSuspended(name) { return this.state.suspendedDecks.includes(name); },
+
+  suspendDeck(name) {
+    if (!this.isDeckSuspended(name)) { this.state.suspendedDecks.push(name); this.save(); }
+  },
+
+  resumeDeck(name) {
+    this.state.suspendedDecks = this.state.suspendedDecks.filter(d => d !== name);
+    this.save();
+  },
+
+  renameDeck(oldName, newName) {
+    for (const c of this.state.cards) if (c.deck === oldName) c.deck = newName;
+    const i = this.state.suspendedDecks.indexOf(oldName);
+    if (i >= 0) this.state.suspendedDecks[i] = newName;
+    this.save();
+  },
+
+  /** Deletes a whole deck; returns the removed cards so the caller can offer undo. */
+  deleteDeck(name) {
+    const removed = this.state.cards.filter(c => c.deck === name);
+    this.state.cards = this.state.cards.filter(c => c.deck !== name);
+    this.state.suspendedDecks = this.state.suspendedDecks.filter(d => d !== name);
+    this.save();
+    return removed;
+  },
+
+  /** Per-deck composition for the 3-segment bar: {newC, learning, mature}. */
+  deckComposition(name) {
+    let newC = 0, learning = 0, mature = 0;
+    for (const c of this.state.cards) {
+      if (c.deck !== name) continue;
+      if (!c.intro || c.reps === 0) newC++;
+      else if (c.interval >= 21) mature++;
+      else learning++;
+    }
+    return { newC, learning, mature };
+  },
+
   /** Marks a card as introduced (first time it's ever graded). Feeds the daily new-card quota. */
   markIntroduced(card) {
     if (!card.intro) { card.intro = todayStr(); this.save(); }
@@ -175,12 +243,13 @@ const Store = {
    */
   dueCards() {
     const t = todayStr();
-    const reviews = this.state.cards.filter(c => c.intro && c.due <= t);
+    const susp = this.state.suspendedDecks;
+    const reviews = this.state.cards.filter(c => c.intro && c.due <= t && !susp.includes(c.deck));
     const allowance = Math.max(0, (this.state.profile.settings.newPerDay || 20) - this.newIntroducedToday());
     // round-robin across decks so new material is interleaved, not one deck at a time
     const byDeck = {};
     for (const c of this.state.cards) {
-      if (c.intro) continue;
+      if (c.intro || susp.includes(c.deck)) continue;
       (byDeck[c.deck] = byDeck[c.deck] || []).push(c);
     }
     const queues = Object.values(byDeck);
@@ -196,14 +265,15 @@ const Store = {
 
   /** Never-introduced cards waiting in the queue (for "N waiting" labels). */
   backlogCount() {
-    return this.state.cards.filter(c => !c.intro).length;
+    const susp = this.state.suspendedDecks;
+    return this.state.cards.filter(c => !c.intro && !susp.includes(c.deck)).length;
   },
 
-  /** Deck summaries: [{name, total, due}] — `due` respects new-card pacing. */
+  /** Deck summaries: [{name, total, due, suspended}] — `due` respects new-card pacing. */
   decks() {
     const map = {};
     for (const c of this.state.cards) {
-      if (!map[c.deck]) map[c.deck] = { name: c.deck, total: 0, due: 0 };
+      if (!map[c.deck]) map[c.deck] = { name: c.deck, total: 0, due: 0, suspended: this.isDeckSuspended(c.deck) };
       map[c.deck].total++;
     }
     for (const c of this.dueCards()) {
@@ -449,7 +519,8 @@ const Store = {
   /** Overdue introduced cards (due before today) — the comeback-mode trigger. */
   overdueCount() {
     const t = todayStr();
-    return this.state.cards.filter(c => c.intro && c.due < t).length;
+    const susp = this.state.suspendedDecks;
+    return this.state.cards.filter(c => c.intro && c.due < t && !susp.includes(c.deck)).length;
   },
 
   /**
@@ -551,6 +622,20 @@ const Store = {
     this.state.milestones.push({ id, date: todayStr() });
     this.save();
     return true;
+  },
+
+  /** Persists the freshest milestone(s) so the hero chip survives re-renders for 24h. */
+  noteRecentMilestone(names) {
+    this.state.recentMilestone = { names, date: todayStr() };
+    this.save();
+  },
+
+  /** Recent milestone if earned today or yesterday, else null. */
+  recentMilestoneChip() {
+    const rm = this.state.recentMilestone;
+    if (!rm) return null;
+    if (rm.date === todayStr() || rm.date === addDays(todayStr(), -1)) return rm;
+    return null;
   },
 
   // ================= backup =================

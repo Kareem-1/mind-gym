@@ -35,6 +35,32 @@ function shuffle(arr) {
 function randInt(n) { return Math.floor(Math.random() * n); }
 function sample(arr, n) { return shuffle(arr).slice(0, n); }
 
+/**
+ * Trainer intro helper: full instructions on the first run, a one-line summary
+ * with a "How it works" expander afterwards (UX_SPEC §F8). Marks the intro as
+ * seen when the drill actually starts.
+ */
+function drillIntro(container, trainerId, title, fullHtml, shortLine, startLabel, onStart) {
+  const seen = Store.state.profile.settings.trainerIntroSeen || {};
+  const isRepeat = !!seen[trainerId];
+  container.innerHTML = "";
+  const instr = el("p", { class: "drill-instruction", html: isRepeat ? shortLine : fullHtml });
+  container.append(el("div", { class: "arena-top" }, el("span", null, title)), instr);
+  if (isRepeat) {
+    container.append(el("button", { class: "btn link", onclick: (e) => {
+      instr.innerHTML = fullHtml;
+      e.target.remove();
+    } }, "How it works?"));
+  }
+  container.append(el("div", { class: "btn-row" }, el("button", { class: "btn primary big", onclick: () => {
+    if (!seen[trainerId]) {
+      Store.state.profile.settings.trainerIntroSeen[trainerId] = true;
+      Store.save();
+    }
+    onStart();
+  } }, startLabel)));
+}
+
 // --- timer registry so navigation can cancel drills cleanly ---
 const ActiveTimers = new Set();
 function dTimeout(fn, ms) { const id = setTimeout(() => { ActiveTimers.delete(id); fn(); }, ms); ActiveTimers.add(id); return id; }
@@ -163,8 +189,9 @@ const TRAINERS = [
         for (let i = 0; i < 9; i++) { const c = el("div", { class: "nback-cell" }); cells.push(c); grid.appendChild(c); }
         const letterBox = el("div", { class: "nback-letter" }, "");
         const status = el("span", null, `Trial 0/${TRIALS}`);
-        const posBtn = el("button", { class: "btn" }, `Position match (A)`);
-        const letBtn = el("button", { class: "btn" }, `Letter match (L)`);
+        const touch = UI.isTouch();
+        const posBtn = el("button", { class: "btn" }, touch ? "Position match" : "Position match (A)");
+        const letBtn = el("button", { class: "btn" }, touch ? "Letter match" : "Letter match (L)");
 
         const judge = (channel, btn) => {
           if (idx < n) return;
@@ -187,7 +214,7 @@ const TRAINERS = [
         container.append(
           el("div", { class: "arena-top" }, el("span", null, `Dual ${n}-Back`), status),
           grid, letterBox,
-          el("div", { class: "nback-controls" }, posBtn, letBtn),
+          el("div", { class: "nback-controls" + (touch ? " pinned" : "") }, posBtn, letBtn),
           el("p", { class: "drill-instruction" }, `Press when the position or letter equals the one from ${n} steps ago.`)
         );
 
@@ -232,17 +259,16 @@ const TRAINERS = [
           `Accuracy at ${n}-back: <b>${acc}%</b> (matches caught: ${hits}/${targets}, false alarms: ${falses}). ${note}`);
       };
 
-      // intro screen
-      container.innerHTML = "";
-      container.append(
-        el("div", { class: "arena-top" }, el("span", null, `Dual ${n}-Back`)),
-        el("p", { class: "drill-instruction", html:
-          `A square lights up and a letter is spoken, every 2.4 seconds.<br><br>
-           Press <b>Position match</b> (or key <b>A</b>) when the square is in the same place as <b>${n} steps ago</b>.<br>
-           Press <b>Letter match</b> (or key <b>L</b>) when the letter is the same as <b>${n} steps ago</b>.<br><br>
-           Both can match at once. It feels hard — that's the point.` }),
-        el("div", { class: "btn-row" }, el("button", { class: "btn primary big", onclick: start }, "Start"))
-      );
+      // intro screen (collapses after the first run)
+      const keyHint = UI.isTouch() ? "" : " (or key <b>A</b>)";
+      const keyHintL = UI.isTouch() ? "" : " (or key <b>L</b>)";
+      drillIntro(container, "nback", `Dual ${n}-Back`,
+        `A square lights up and a letter is spoken, every 2.4 seconds.<br><br>
+         Press <b>Position match</b>${keyHint} when the square is in the same place as <b>${n} steps ago</b>.<br>
+         Press <b>Letter match</b>${keyHintL} when the letter is the same as <b>${n} steps ago</b>.<br><br>
+         Both can match at once. It feels hard — that's the point.`,
+        `Match position or letter against <b>${n} steps ago</b>.`,
+        "Start", start);
     }
   },
 
@@ -433,14 +459,30 @@ const TRAINERS = [
         next();
       };
 
-      container.innerHTML = "";
-      container.append(
-        el("div", { class: "arena-top" }, el("span", null, "Echo Recall")),
-        el("p", { class: "drill-instruction", html:
-          `<b>${words.length} words</b> will be spoken aloud, one by one. Nothing appears on screen — your ears do all the work.<br><br>
-           Turn your sound on. Echo each word in your head and chain them into a story, exactly like Word Recall — just through a different door.` }),
-        el("div", { class: "btn-row" }, el("button", { class: "btn primary big", onclick: hasSpeech ? play : playVisual }, "Start listening"))
-      );
+      // sound check before playing: if no voices ever become available,
+      // fall back to visual mode VISIBLY instead of silently playing nothing.
+      const startWithSoundCheck = () => {
+        if (!hasSpeech) return playVisual();
+        const voices = speechSynthesis.getVoices();
+        if (voices.length) return play();
+        let started = false;
+        const go = () => { if (!started) { started = true; play(); } };
+        speechSynthesis.onvoiceschanged = go;
+        dTimeout(() => {
+          if (started) return;
+          started = true;
+          container.innerHTML = "";
+          container.append(
+            el("div", { class: "feedback-banner info" }, "No speech voice is available in this browser — switching to visual mode (words flash briefly instead)."),
+            el("div", { class: "btn-row" }, el("button", { class: "btn primary", onclick: playVisual }, "Continue in visual mode")));
+        }, 700);
+      };
+
+      drillIntro(container, "echorecall", "Echo Recall",
+        `<b>${words.length} words</b> will be spoken aloud, one by one. Nothing appears on screen — your ears do all the work.<br><br>
+         Turn your sound on. Echo each word in your head and chain them into a story, exactly like Word Recall — just through a different door.`,
+        `<b>${words.length} spoken words</b>, ears only — sound on.`,
+        "Start listening", startWithSoundCheck);
     }
   },
 
@@ -608,12 +650,10 @@ const TRAINERS = [
         );
       };
 
-      container.innerHTML = "";
-      container.append(
-        el("div", { class: "arena-top" }, el("span", null, "Detail Flash")),
-        el("p", { class: "drill-instruction", html: "A scene of items will flash for <b>8 seconds</b>.<br>Then you'll be asked what was there, what wasn't, where things were, and how many.<br><br>This is presence training: total attention, right now." }),
-        el("div", { class: "btn-row" }, el("button", { class: "btn primary big", onclick: show }, "Flash it"))
-      );
+      drillIntro(container, "detailflash", "Detail Flash",
+        "A scene of items will flash for <b>8 seconds</b>.<br>Then you'll be asked what was there, what wasn't, where things were, and how many.<br><br>This is presence training: total attention, right now.",
+        "<b>8-second flash</b>, then questions on items, positions, and count.",
+        "Flash it", show);
     }
   }
 ];

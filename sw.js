@@ -1,8 +1,10 @@
 // Simple offline cache for Mind Gym (PWA)
-const CACHE = "mindgym-v6";
+const CACHE = "mindgym-v8";
 const ASSETS = [
   "./", "./index.html", "./css/style.css", "./icon.svg", "./manifest.json",
-  "./js/data.js", "./js/store.js", "./js/srs.js", "./js/trainers.js", "./js/coach.js", "./js/intake.js", "./js/knowledge.js", "./js/app.js"
+  "./fonts/InterVariable.woff2",
+  "./js/data.js", "./js/store.js", "./js/srs.js", "./js/trainers.js", "./js/ui.js",
+  "./js/coach.js", "./js/intake.js", "./js/knowledge.js", "./js/settings.js", "./js/app.js"
 ];
 
 self.addEventListener("install", e => {
