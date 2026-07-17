@@ -17,6 +17,7 @@
     <nav>
       <button class="nav-btn active" data-view="dashboard">Today</button>
       <button class="nav-btn" data-view="session">Session</button>
+      <button class="nav-btn" data-view="capture">Capture</button>
       <button class="nav-btn" data-view="train">Trainers</button>
       <button class="nav-btn" data-view="learn">Knowledge</button>
       <button class="nav-btn" data-view="stats">Progress</button>
@@ -26,6 +27,7 @@
   <main id="main">
     <section id="view-dashboard" class="view active"></section>
     <section id="view-session" class="view"></section>
+    <section id="view-capture" class="view"></section>
     <section id="view-train" class="view"></section>
     <section id="view-learn" class="view"></section>
     <section id="view-stats" class="view"></section>
@@ -229,10 +231,11 @@ document.addEventListener("DOMContentLoaded", () => {
     assert("capture counter increments", Store.state.captureStats.captured === 1);
     Store.resolveInboxItem(item.id, true);
     assert("inbox resolve: processed", Store.state.inbox.length === 0 && Store.state.captureStats.processed === 1);
+    const discardedBefore = Store.state.captureStats.discarded || 0;
     const item2 = Store.addInboxItem("discard me");
     Store.resolveInboxItem(item2.id, false);
     assert("inbox resolve: discarded not counted as processed", Store.state.captureStats.processed === 1);
-    assert("inbox resolve: discarded counter", Store.state.captureStats.discarded === 1);
+    assert("inbox resolve: discarded counter", Store.state.captureStats.discarded === discardedBefore + 1);
     assert("Intake module: no key -> manual mode", Intake.hasKey() === false);
 
     // ============ curation / importance judgment ============

@@ -27,7 +27,16 @@ const Store = {
         baseline: null,        // first assessment scores: {trainerId: score}
         baselineDate: null,
         assessments: [],       // all assessments incl. baseline: [{date, scores:{trainerId: score}}]
-        settings: { sessionLength: "standard", newPerDay: 20, geminiKey: null, geminiModel: "gemini-2.0-flash" }
+        settings: {
+          sessionLength: "standard",
+          newPerDay: 20,
+          geminiKey: null,
+          geminiModel: "gemini-2.0-flash",
+          remindEnabled: false,
+          remindAt: "22:00",
+          remindLastFired: null,
+          weeklyGoal: 5
+        }
       },
       milestones: [],   // earned achievements: [{id, date}]
       missions: {},     // real-life presence missions: {"YYYY-MM-DD": {idx, done}}
@@ -79,6 +88,18 @@ const Store = {
     }
     if (this.state.profile.settings.geminiModel === undefined) {
       this.state.profile.settings.geminiModel = "gemini-2.0-flash";
+    }
+    if (this.state.profile.settings.remindEnabled === undefined) {
+      this.state.profile.settings.remindEnabled = false;
+    }
+    if (this.state.profile.settings.remindAt === undefined) {
+      this.state.profile.settings.remindAt = "22:00";
+    }
+    if (this.state.profile.settings.remindLastFired === undefined) {
+      this.state.profile.settings.remindLastFired = null;
+    }
+    if (this.state.profile.settings.weeklyGoal === undefined) {
+      this.state.profile.settings.weeklyGoal = 5;
     }
     if (this.state.captureStats.discarded === undefined) {
       this.state.captureStats.discarded = 0;
@@ -308,6 +329,30 @@ const Store = {
       d = addDays(d, -1);
     }
     return n;
+  },
+
+  /**
+   * Sun–Sat week progress toward the optional weekly commitment.
+   * @returns {{done:number, goal:number, days:Array, dayIndex:number, behind:boolean, sunday:string}}
+   */
+  weekProgress() {
+    const goal = Math.max(1, Math.min(7, this.state.profile.settings.weeklyGoal || 5));
+    const now = new Date();
+    const dayIndex = now.getDay(); // 0 = Sunday
+    const sunday = addDays(todayStr(), -dayIndex);
+    const days = [];
+    let done = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(sunday, i);
+      const completed = !!(this.state.sessions[d] && this.state.sessions[d].completed);
+      if (completed) done++;
+      days.push({ date: d, completed, isToday: d === todayStr(), future: d > todayStr() });
+    }
+    // Mid-week accountability: Wed+ and behind proportional pace toward the goal
+    const elapsed = dayIndex + 1;
+    const pace = Math.ceil(goal * elapsed / 7);
+    const behind = dayIndex >= 3 && done < pace;
+    return { done, goal, days, dayIndex, behind, sunday };
   },
 
   // ================= inbox (capture pipeline) =================
