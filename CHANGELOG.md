@@ -1,5 +1,25 @@
 # Changelog
 
+## Validation pass — 2026-07-17
+
+Full inventory + fix pass after v3 assembly.
+
+### Added / completed
+- **Bedtime reminder**: Notification API + "Remind me at" (default 22:00) in
+  dashboard settings; identity copy ("Your day is still unprocessed."); once per
+  day if session incomplete. Preference in `profile.settings`.
+- **Weekly commitment**: `weeklyGoal` (default 5), Sun–Sat progress bar,
+  mid-week coach note when behind pace — accountability, not guilt.
+- **Phone cue card**: Add to Home Screen steps (iOS/Android) + same-Wi‑Fi interim.
+- **Session-end micro-delight**: rotating reflective line + concrete tomorrow cue.
+- **Knowledge framing**: captures are the center; seed decks optional warm-up.
+
+### Fixed
+- Echo Recall speech cancelled on navigation (`clearAllTimers`).
+- SW cache bumped to v6.
+- Migrate fills reminder / weeklyGoal settings for older installs.
+- Regression coverage for week progress, finish helpers, reminder defaults.
+
 ## v3 — 2026-07-17
 
 Life-processing redesign + metacognitive curation.
@@ -86,7 +106,7 @@ Personalization, guidance, and progress-measurement release.
 
 Initial release.
 
-- Six trainers: Digit Span, Dual N-Back (adaptive), Focus Grid (Schulte),
+- Six trainers: Digit Span, Dual N-Back (Focus Grid / Schulte),
   Word Recall, Names & Details, Detail Flash.
 - Spaced-repetition flashcards (SM-2 variant) with four seeded decks:
   AWS SAA (50), World Geography (40), Famous Places & Food (36), Egypt (32).

@@ -39,7 +39,12 @@ function sample(arr, n) { return shuffle(arr).slice(0, n); }
 const ActiveTimers = new Set();
 function dTimeout(fn, ms) { const id = setTimeout(() => { ActiveTimers.delete(id); fn(); }, ms); ActiveTimers.add(id); return id; }
 function dInterval(fn, ms) { const id = setInterval(fn, ms); ActiveTimers.add(id); return id; }
-function clearAllTimers() { for (const id of ActiveTimers) { clearTimeout(id); clearInterval(id); } ActiveTimers.clear(); }
+function clearAllTimers() {
+  for (const id of ActiveTimers) { clearTimeout(id); clearInterval(id); }
+  ActiveTimers.clear();
+  // Echo Recall (and any future speech drills) must stop when the user navigates away
+  if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (e) {}
+}
 
 // ============================================================
 const TRAINERS = [

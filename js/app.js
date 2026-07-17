@@ -27,10 +27,59 @@ const App = {
       App.show(requested && document.getElementById("view-" + requested) ? requested : "dashboard");
     }
     App.refreshSidebar();
+    App.initReminders();
     // PWA service worker (https/localhost only; silently skipped on file://)
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       navigator.serviceWorker.register("sw.js").catch(() => {});
     }
+  },
+
+  /**
+   * Bedtime reminder: Notification API + preference in profile.settings.
+   * Checks on load, focus, visibility, and once a minute. Fires at most once
+   * per local day when remindEnabled, permission granted, time >= remindAt,
+   * and tonight's session is still incomplete.
+   */
+  initReminders() {
+    if (App._remindTimer) return;
+    App.checkBedtimeReminder();
+    App._remindTimer = setInterval(() => App.checkBedtimeReminder(), 60000);
+    window.addEventListener("focus", () => App.checkBedtimeReminder());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") App.checkBedtimeReminder();
+    });
+  },
+
+  checkBedtimeReminder() {
+    const s = Store.state && Store.state.profile && Store.state.profile.settings;
+    if (!s || !s.remindEnabled) return;
+    if (typeof Notification === "undefined") return;
+    if (Notification.permission !== "granted") return;
+    if (Store.sessionToday().completed) return;
+    const [hh, mm] = String(s.remindAt || "22:00").split(":").map(Number);
+    const now = new Date();
+    const mins = now.getHours() * 60 + now.getMinutes();
+    const target = (hh || 0) * 60 + (mm || 0);
+    if (mins < target) return;
+    if (s.remindLastFired === todayStr()) return;
+    try {
+      new Notification("Mind Gym", {
+        body: "Your day is still unprocessed.",
+        icon: "icon.svg",
+        tag: "mindgym-bedtime"
+      });
+    } catch (e) { return; }
+    s.remindLastFired = todayStr();
+    Store.save();
+  },
+
+  /** Request notification permission; returns a promise of the permission string. */
+  async enableNotifications() {
+    if (typeof Notification === "undefined") return "unsupported";
+    if (Notification.permission === "granted") return "granted";
+    if (Notification.permission === "denied") return "denied";
+    try { return await Notification.requestPermission(); }
+    catch (e) { return "denied"; }
   },
 
   /** Switches views. Always cancels running drill timers first. */
@@ -172,6 +221,95 @@ const App = {
       ));
     });
     root.append(grid);
+
+    // ---- weekly commitment (gentle external pressure) ----
+    const week = Store.weekProgress();
+    const weekBar = el("div", { class: "week-bar" });
+    const labels = ["S", "M", "T", "W", "T", "F", "S"];
+    week.days.forEach((d, i) => {
+      weekBar.append(el("div", {
+        class: "week-cell" + (d.completed ? " done" : "") + (d.isToday ? " today" : "") + (d.future ? " future" : ""),
+        title: d.date
+      }, labels[i]));
+    });
+    const goalInput = el("input", { class: "drill-input", type: "number", min: "1", max: "7", value: String(week.goal),
+      style: "width:56px;text-align:center;font-size:14px;padding:6px;" });
+    goalInput.addEventListener("change", () => {
+      const n = Math.max(1, Math.min(7, parseInt(goalInput.value, 10) || 5));
+      Store.state.profile.settings.weeklyGoal = n;
+      Store.save();
+      App.renderDashboard(root);
+    });
+    root.append(el("h2", null, "This week's commitment"),
+      el("div", { class: "card" },
+        el("p", { style: "font-size:14.5px;color:var(--text);margin-bottom:10px;" },
+          `I commit to ${week.goal} night${week.goal === 1 ? "" : "s"} this week — ${week.done} done.`),
+        weekBar,
+        week.behind
+          ? el("p", { class: "coach-note", style: "margin-top:10px;" },
+              "You're behind the pace you set. Not a lecture — just a clear account. The remaining nights are still yours.")
+          : el("p", { style: "margin-top:10px;font-size:12.5px;color:var(--text-dim);" },
+              "Accountability to yourself, not a streak guilt machine."),
+        el("div", { class: "btn-row", style: "margin-top:12px;align-items:center;" },
+          el("span", { style: "font-size:13px;color:var(--text-dim);" }, "Nights per week:"),
+          goalInput)));
+
+    // ---- bedtime reminder settings ----
+    const sett = Store.state.profile.settings;
+    const remindToggle = el("input", { type: "checkbox" });
+    remindToggle.checked = !!sett.remindEnabled;
+    const timeInput = el("input", { class: "drill-input", type: "time", value: sett.remindAt || "22:00",
+      style: "width:auto;font-size:14px;padding:6px 10px;" });
+    const permLabel = () => {
+      if (typeof Notification === "undefined") return "Notifications not supported in this browser.";
+      if (Notification.permission === "granted") return "Permission granted — reminder will fire once per day if the session isn't done.";
+      if (Notification.permission === "denied") return "Permission denied in browser settings — enable notifications for this site to use reminders.";
+      return "Permission not granted yet — enable below.";
+    };
+    const permNote = el("p", { style: "font-size:12.5px;color:var(--text-dim);margin-top:8px;" }, permLabel());
+    const saveRemind = () => {
+      Store.state.profile.settings.remindEnabled = !!remindToggle.checked;
+      Store.state.profile.settings.remindAt = timeInput.value || "22:00";
+      Store.save();
+      App.checkBedtimeReminder();
+    };
+    remindToggle.addEventListener("change", saveRemind);
+    timeInput.addEventListener("change", saveRemind);
+    root.append(el("h2", null, "Bedtime reminder"),
+      el("div", { class: "card" },
+        el("p", { style: "font-size:13.5px;color:var(--text-dim);margin-bottom:10px;" },
+          "Identity cue, not a nag: \"Your day is still unprocessed.\""),
+        el("div", { class: "btn-row", style: "align-items:center;flex-wrap:wrap;" },
+          el("label", { style: "display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;" },
+            remindToggle, "Remind me at"),
+          timeInput,
+          el("button", { class: "btn small", onclick: async () => {
+            const p = await App.enableNotifications();
+            if (p === "granted") {
+              remindToggle.checked = true;
+              saveRemind();
+            }
+            permNote.textContent = permLabel();
+          } }, "Enable notifications")),
+        permNote));
+
+    // ---- phone / install cue ----
+    const ua = navigator.userAgent || "";
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+    const installSteps = isIOS
+      ? "Safari → Share → Add to Home Screen. Keep the tab open on the same Wi‑Fi IP until then."
+      : isAndroid
+        ? "Chrome → menu (⋮) → Install app / Add to Home screen."
+        : "On your phone: open this URL on the same Wi‑Fi, then use the browser's Add to Home Screen / Install.";
+    root.append(el("h2", null, "Phone cue"),
+      el("div", { class: "card" },
+        el("h3", null, "Add to Home Screen"),
+        el("p", null, installSteps),
+        el("p", { style: "margin-top:8px;" },
+          "Interim access: same Wi‑Fi as your PC → http://YOUR_LAN_IP:8642 (see README). Permanent URL via GitHub Pages comes after gh auth."),
+        el("p", { style: "margin-top:8px;font-size:12.5px;color:var(--text-dim);" },
+          "A home-screen icon is the cue that replaces willpower. Export/Import moves data between devices.")));
   },
 
   /** First-run welcome screen: explains the system, then routes into the baseline assessment. */
@@ -213,7 +351,7 @@ const App = {
     root.innerHTML = "";
     root.append(
       el("h1", null, "Trainers"),
-      el("p", { class: "subtitle" }, "Free practice, any time. The daily session picks these for you automatically — this is for extra reps.")
+      el("p", { class: "subtitle" }, "Free practice for extra reps. Nightly session puts drills last as a short warm-down — spaced review and day recall are the core. Evidence for far transfer from brain-training drills is limited.")
     );
     const grid = el("div", { class: "grid" });
     for (const t of TRAINERS) {
@@ -538,11 +676,17 @@ const App = {
       const fresh = Coach.checkMilestones();
       root.innerHTML = "";
       const streak = Store.streak();
+      const week = Store.weekProgress();
       root.append(
         el("div", { class: "review-card" },
           el("div", { style: "font-size:52px;" }, "🌙"),
           el("div", { class: "front" }, "Session complete — now sleep"),
-          el("p", { class: "drill-instruction", html: `Streak: <b>${streak} day${streak === 1 ? "" : "s"}</b>${Store.state.freezes.available ? ` · ${Store.state.freezes.available} freeze${Store.state.freezes.available > 1 ? "s" : ""} banked` : ""}. Everything you just reviewed consolidates while you're out — sleep is the second half of tonight's work.` }),
+          el("p", { class: "finish-line" }, Coach.finishLine()),
+          el("p", { class: "tomorrow-cue" }, Coach.tomorrowCue()),
+          el("p", { class: "drill-instruction", html:
+            `Streak: <b>${streak} day${streak === 1 ? "" : "s"}</b>` +
+            `${Store.state.freezes.available ? ` · ${Store.state.freezes.available} freeze${Store.state.freezes.available > 1 ? "s" : ""} banked` : ""}` +
+            ` · week ${week.done}/${week.goal}. Sleep consolidates what you just reviewed — that's the second half of tonight's work.` }),
           fresh.length ? el("div", { class: "feedback-banner good", html: `🏅 <b>Milestone unlocked:</b> ${fresh.map(m => `${m.name} — ${m.desc}`).join(" · ")}` }) : null,
           el("div", { class: "btn-row" },
             el("button", { class: "btn primary", onclick: () => App.show("stats") }, "See my progress"),
@@ -661,6 +805,7 @@ const App = {
       el("div", { class: "stat" }, el("div", { class: "num amber" }, String(Store.streak())), el("div", { class: "lbl" }, "current streak")),
       el("div", { class: "stat" }, el("div", { class: "num blue" }, String(Store.state.freezes.available)), el("div", { class: "lbl" }, "freezes banked")),
       el("div", { class: "stat" }, el("div", { class: "num green" }, String(daysDone)), el("div", { class: "lbl" }, "sessions completed")),
+      el("div", { class: "stat" }, el("div", { class: "num amber" }, `${Store.weekProgress().done}/${Store.weekProgress().goal}`), el("div", { class: "lbl" }, "this week")),
       el("div", { class: "stat" }, el("div", { class: "num blue" }, String(totalReviews)), el("div", { class: "lbl" }, "card reviews")),
       el("div", { class: "stat" }, el("div", { class: "num" }, String(totalDrills)), el("div", { class: "lbl" }, "drills run")),
       el("div", { class: "stat" }, el("div", { class: "num green" }, String(Store.missionsCompleted())), el("div", { class: "lbl" }, "missions done")),

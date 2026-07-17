@@ -117,11 +117,11 @@ const Coach = {
 
   /**
    * Builds tonight's session plan. v3 structure (in run order):
-   *   intake -> spaced review -> comprehension act -> day recall -> drill(s)
+   *   intake -> spaced review -> comprehension act -> drill warm-down(s) -> day recall
    * The review + day recall pair is the non-negotiable core (and all that
    * "minimal" contains); comprehension is where understanding is built; drills
-   * are the optional warm-down — deliberately last and fewest, reflecting the
-   * evidence on their limited transfer.
+   * are optional warm-down before the bedtime closer, reflecting limited
+   * far-transfer evidence.
    * @param {"quick"|"standard"|"deep"} length  ("quick" = minimal 5-min mode)
    */
   composeSession(length) {
@@ -411,6 +411,14 @@ const Coach = {
       else if (pmAvg > amAvg * 1.15) out.push({ kind: "tip", text: `<b>You perform ~${Math.round(100 * (pmAvg / amAvg - 1))}% better in the evening.</b> Your current rhythm suits you — protect that slot.` });
     }
 
+    // 7.4 weekly commitment — mid-week accountability (not guilt)
+    const week = Store.weekProgress();
+    if (week.behind) {
+      const left = Math.max(0, week.goal - week.done);
+      out.push({ kind: "tip", text:
+        `<b>This week's commitment: ${week.done} of ${week.goal} nights.</b> ${left} left — not a lecture, just a clear account of the promise you made to yourself.` });
+    }
+
     // 7.5 inbox pile-up — captures are only valuable once processed
     if (Store.state.inbox.length >= 5) {
       out.push({ kind: "action", text: `<b>${Store.state.inbox.length} captures are waiting in your inbox.</b> Tonight's session will offer them — knowledge you captured but never processed is knowledge you chose to forget.` });
@@ -465,6 +473,35 @@ const Coach = {
       days.push({ date: d, label, count });
     }
     return days;
+  },
+
+  // ================= session-end micro-delight =================
+
+  FINISH_LINES: [
+    "You closed the day on purpose. Most people don't.",
+    "Tonight you chose retention over scroll. That compounds.",
+    "Sleep will finish what you started — the second half of the workout.",
+    "Showing up is the mechanism. You showed up.",
+    "One processed day beats a week of good intentions.",
+    "You don't need to feel productive. You need to have processed.",
+    "The streak is a side effect. The practice is the point.",
+    "Tomorrow's mind inherits tonight's honesty."
+  ],
+
+  /** Rotating reflective line for the session finish screen. */
+  finishLine() {
+    const n = Object.values(Store.state.sessions).filter(s => s.completed).length;
+    return this.FINISH_LINES[n % this.FINISH_LINES.length];
+  },
+
+  /** Concrete tomorrow cue: inbox leftover + forecasted review load. */
+  tomorrowCue() {
+    const tomorrow = (this.forecast()[1] || {}).count || 0;
+    const inbox = Store.state.inbox.length;
+    const parts = [];
+    if (inbox > 0) parts.push(`process ${inbox} inbox item${inbox === 1 ? "" : "s"}`);
+    parts.push(`review will be ~${tomorrow} card${tomorrow === 1 ? "" : "s"}`);
+    return "Tomorrow: " + parts.join(" / ");
   },
 
   // ================= milestones =================

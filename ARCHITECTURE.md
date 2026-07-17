@@ -35,11 +35,11 @@ documentation. Summary:
 |------------------|---------------|
 | `cards`          | flashcards with SM-2 state: `{id, deck, front, back, ef, interval, reps, lapses, due, created, intro}` — `intro` is the date the card was first graded (null = still queued behind new-card pacing) |
 | `concepts`       | Feynman concepts: `{id, title, due, interval, history:[{date, text}]}` |
-| `sessions`       | per-day record: `{completed, parts:{review,memory,focus,feynman}, drills:{category: trainerId}}` |
+| `sessions`       | per-day record: `{completed, parts:{review,dayrecall,intake?,comprehension?,memory?,focus?}, drills?, frozen?}` — streak completes when `review` + `dayrecall` are both marked |
 | `drills`         | per-trainer run history: `{trainerId: [{date, ts, score, meta}]}` |
 | `reviewLog`      | daily aggregate review counts (for totals) |
 | `reviewOutcomes` | every individual grade `{date, deck, grade}` (for retention stats; capped at 20k entries) |
-| `profile`        | `onboarded`, `baseline` scores, `assessments[]`, `settings.{sessionLength, newPerDay}` |
+| `profile`        | `onboarded`, `baseline` scores, `assessments[]`, `settings.{sessionLength, newPerDay, geminiKey, geminiModel, remindEnabled, remindAt, remindLastFired, weeklyGoal}` |
 | `milestones`     | earned achievements `[{id, date}]` |
 | `missions`       | daily real-life missions `{"YYYY-MM-DD": {idx, done}}` (texts live in data.js MISSIONS) |
 | `inbox`          | unprocessed captures `[{id, text, created}]` |
@@ -131,7 +131,7 @@ Conventions:
 - **Milestones:** declarative list in `Coach.MILESTONES`, each with a `test()`
   against current state. `checkMilestones()` persists and returns newly earned
   ones; callers show them as banners.
-- **Assessments:** `Coach.runAssessment()` runs all six trainers back-to-back.
+- **Assessments:** `Coach.runAssessment()` runs all seven trainers back-to-back.
   The first completed assessment is stored permanently as `profile.baseline`;
   later ones append to `profile.assessments`. `Store.assessmentDue()` flags a
   monthly re-run.
@@ -139,14 +139,17 @@ Conventions:
 ## The daily session state machine (app.js → runSession)
 
 ```
-stepReview (cap from plan) → stepDrill(0..n from plan) → stepFeynman → finish
+[intake if inbox] → review → [comprehension] → [drill warm-down(s)] → day recall → finish
 ```
 
-Each step marks its part via `Store.markSessionPart`; the day's session flips
-to `completed` when all four parts (review, memory, focus, feynman) are marked.
-Quick sessions run a single drill flagged `solo`, which marks both the memory
-and focus parts. Streak = consecutive completed days (`Store.streak()`), with
-today exempt until completed.
+Each step marks its part via `Store.markSessionPart`. The day's session flips
+to `completed` when **review + dayrecall** are both marked (v3 rule). Intake,
+comprehension, and drills enrich the session but never gate the streak — that
+is what makes Minimal (5 min) a legitimate day. Streak = consecutive completed
+days (`Store.streak()`), with banked freezes able to bridge short gaps.
+
+Adherence helpers on the dashboard: bedtime Notification reminder, weekly
+commitment bar (`Store.weekProgress`), and Add-to-Home-Screen phone cue.
 
 ## Rendering model
 

@@ -70,6 +70,7 @@ document.addEventListener("DOMContentLoaded", () => {
     assert("migrate: profile added", Store.state.profile && Store.state.profile.onboarded === false);
     assert("migrate: milestones/reviewOutcomes added", Array.isArray(Store.state.milestones) && Array.isArray(Store.state.reviewOutcomes));
     assert("migrate: settings default", Store.state.profile.settings.sessionLength === "standard");
+    assert("migrate: remind/weeklyGoal defaults", Store.state.profile.settings.remindAt === "22:00" && Store.state.profile.settings.weeklyGoal === 5 && Store.state.profile.settings.remindEnabled === false);
     assert("migrate: existing data preserved", Store.state.cards.length === 1 && Store.state.cards[0].deck === "X");
     localStorage.removeItem("mindgym_v1");
     Store.load(); // fresh reseed for the rest
@@ -151,7 +152,7 @@ document.addEventListener("DOMContentLoaded", () => {
     assert("composer prioritizes untried", std.drills.every(d => (Store.state.drills[d.id] || []).length === 0));
     // comprehension act returns a valid type
     const act = Coach.comprehensionAct();
-    assert("comprehension act valid", ["feynman", "connection", "elaboration", "newconcept"].includes(act.type));
+    assert("comprehension act valid", ["feynman", "connection", "elaboration", "curation", "newconcept"].includes(act.type));
 
     // ============ coach: insights & forecast ============
     const ins = Coach.insights();
@@ -249,6 +250,17 @@ document.addEventListener("DOMContentLoaded", () => {
     assert("curationLog grows", Store.curationCount() >= 2);
     assert("comprehensionAct can be curation", ["feynman", "connection", "elaboration", "curation", "newconcept"].includes(Coach.comprehensionAct().type));
 
+    // ============ weekly commitment + finish helpers ============
+    const wp = Store.weekProgress();
+    assert("weekProgress shape", wp.goal === 5 && Array.isArray(wp.days) && wp.days.length === 7 && typeof wp.behind === "boolean");
+    assert("weekProgress counts today when completed", (() => {
+      Store.markSessionPart("review"); Store.markSessionPart("dayrecall");
+      return Store.weekProgress().done >= 1;
+    })());
+    assert("finishLine returns string", typeof Coach.finishLine() === "string" && Coach.finishLine().length > 10);
+    assert("tomorrowCue mentions review", /review will be ~/.test(Coach.tomorrowCue()));
+    assert("App reminder helpers exist", typeof App.checkBedtimeReminder === "function" && typeof App.enableNotifications === "function");
+
     // ============ day recall + comprehension log ============
     Store.saveDayRecall("1. thing one");
     Store.saveDayRecall("1. thing one\n2. thing two");
@@ -302,6 +314,17 @@ document.addEventListener("DOMContentLoaded", () => {
     goodBtn.click();
     assert("review completes via callback", finished === true);
     assert("review logs retention outcome", Store.state.reviewOutcomes.length === outcomesBefore + 1);
+
+    // ============ views smoke (capture nav + stats consistency) ============
+    App.show("capture");
+    assert("capture view renders", document.getElementById("view-capture").children.length > 0);
+    App.show("stats");
+    assert("stats has Consistency section", [...document.getElementById("view-stats").querySelectorAll("h2")].some(h => h.textContent === "Consistency"));
+    assert("stats has Cognitive change section", [...document.getElementById("view-stats").querySelectorAll("h2")].some(h => h.textContent === "Cognitive change"));
+    Store.state.profile.onboarded = true; Store.save();
+    App.show("dashboard");
+    assert("dashboard renders weekly + reminder", document.getElementById("view-dashboard").textContent.includes("This week's commitment") &&
+      document.getElementById("view-dashboard").textContent.includes("Bedtime reminder"));
 
     // ============ session composer integration ============
     const minimalPlan = Coach.composeSession("quick");

@@ -27,10 +27,11 @@ then open http://localhost:8642
   process inbox → spaced review → comprehension act (Feynman / connect /
   elaborate / curation) → optional drill warm-down → day recall before sleep.
 - **Knowledge** — SM-2 spaced repetition, new-card pacing (~20/day), search, edit.
-  Starter decks: AWS SAA, World Geography, Famous Places & Food, Egypt.
+  Your captures are the center; seeded decks are optional warm-up.
 - **Trainers** — Digit Span, Dual N-Back, Focus Grid, Word Recall, Echo Recall,
   Names & Details, Detail Flash (warm-down; limited far-transfer evidence).
-- **Adherence** — streak freezes, comeback backlog spread, presence missions.
+- **Adherence** — bedtime reminder (Notification API), weekly commitment,
+  streak freezes, comeback backlog spread, presence missions, phone install cue.
 - **Progress** — split into Cognitive change vs Consistency (honest labels).
 
 ## Documentation
@@ -42,8 +43,19 @@ then open http://localhost:8642
 
 ## Phone / PWA
 
-Export/Import moves data between devices. For a permanent URL: push this folder
-to GitHub Pages, then "Add to Home Screen". Same Wi‑Fi: `http://YOUR_LAN_IP:8642`.
+### Same Wi‑Fi (interim phone access)
+
+1. On your PC, bind to all interfaces:
+   `python -m http.server 8642 --bind 0.0.0.0`
+2. Find your PC's LAN IP (`ipconfig` → IPv4 Address, e.g. `192.168.1.42`).
+3. On your phone (same Wi‑Fi), open `http://YOUR_LAN_IP:8642`.
+4. Add to Home Screen (iOS Safari Share → Add to Home Screen; Android Chrome → Install / Add to Home screen).
+
+### GitHub Pages
+
+A permanent HTTPS URL needs `gh` authenticated, then push + Pages enable.
+**Not set up yet** — use the same-Wi‑Fi method until then. Export/Import moves
+data between devices.
 
 ## Gemini (optional, free)
 

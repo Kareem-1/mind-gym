@@ -13,7 +13,9 @@ const Knowledge = {
     root.innerHTML = "";
     root.append(
       el("h1", null, "My Knowledge"),
-      el("p", { class: "subtitle" }, "Everything you decide to remember, scheduled so you review it right before you'd forget it.")
+      el("p", { class: "subtitle", html:
+        `Your <b>captures and processing</b> are the center — cards you chose to keep from your actual life.
+         Seeded decks (AWS, geography, places, Egypt) are optional warm-up material; archive or ignore them if they aren't your goals.` })
     );
 
     const dueAll = Store.dueCards().length;

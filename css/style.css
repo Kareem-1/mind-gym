@@ -278,6 +278,26 @@ input.drill-input:focus, textarea.drill-input:focus { border-color: var(--accent
 
 .empty-note { color: var(--text-dim); font-size: 14.5px; padding: 24px; text-align: center; background: var(--bg2); border: 1px dashed var(--border); border-radius: var(--radius); line-height: 1.6; }
 
+/* ---------- Week commitment + finish delight ---------- */
+.week-bar { display: flex; gap: 6px; max-width: 320px; }
+.week-cell {
+  flex: 1; aspect-ratio: 1; border-radius: 7px; background: var(--bg3);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; color: var(--text-dim);
+}
+.week-cell.done { background: rgba(63,185,80,.3); color: var(--green); }
+.week-cell.today { outline: 2px solid var(--accent); }
+.week-cell.future { opacity: .45; }
+.coach-note { font-size: 13.5px; color: var(--amber); line-height: 1.5; }
+.finish-line {
+  font-size: 16.5px; line-height: 1.55; color: var(--text);
+  max-width: 520px; margin: 8px 0 4px; font-style: italic;
+}
+.tomorrow-cue {
+  font-size: 14px; color: var(--accent); font-weight: 600;
+  max-width: 520px; margin: 0 0 14px;
+}
+
 /* ---------- Mobile ---------- */
 @media (max-width: 760px) {
   #app { flex-direction: column; }
